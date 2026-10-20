@@ -4,7 +4,11 @@ import Lesson from '../lessons/lesson.model.js';
 import User from '../users/user.model.js';
 import Quiz from '../quizzes/quiz.model.js';
 import { CourseProgress, LessonProgress } from '../analytics/progress.model.js';
-import { getSubscriptionAccessContext } from '../subscriptions/subscriptions.service.js';
+import {
+  getPackageIdsGrantingCourse,
+  getSubscriptionAccessContext,
+} from '../subscriptions/subscriptions.service.js';
+import { getFreePreviewLessonId } from '../lessons/lessonAccess.js';
 import { SubscriptionPackage, Subscription } from '../subscriptions/subscription.model.js';
 import { notify } from '../notifications/notify.js';
 import { deleteUploadPathIfExists } from '../../utils/uploadPaths.js';
@@ -278,7 +282,12 @@ export const getCourseById = async (courseId, userId = null, userRole = null) =>
     throw new Error('Course not found');
   }
 
-  const enrichedCourse = await attachAssignedPackages(course);
+  const [assignedCourse, freePreviewLessonId, unlockingPackageIds] = await Promise.all([
+    attachAssignedPackages(course),
+    getFreePreviewLessonId(course._id),
+    getPackageIdsGrantingCourse(course._id),
+  ]);
+  const enrichedCourse = { ...assignedCourse, freePreviewLessonId, unlockingPackageIds };
 
   if (userId && !['admin', 'instructor'].includes(userRole || '')) {
     const accessContext = await getSubscriptionAccessContext(userId, courseId);

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 
-import { subscriptionsAPI, paymentsAPI } from '../services/api';
+import { coursesAPI, subscriptionsAPI, paymentsAPI } from '../services/api';
 import useAuthStore from '../store/authStore';
 import useUIStore from '../store/uiStore';
 import CheckoutDisclaimerModal from '../components/CheckoutDisclaimerModal';
@@ -12,6 +12,12 @@ import TapApplePayCheckout from '../components/TapApplePayCheckout';
 import { getLocalizedField } from '../i18n/translations';
 import { useLocale } from '../i18n/useLocale';
 import { trackAnalyticsEvent } from '../utils/analytics';
+import {
+  FREE_PREVIEW_SOURCE,
+  clearPreviewReturnContext,
+  readPreviewReturnContext,
+  savePreviewReturnContext,
+} from '../utils/freePreview';
 import {
   SUBSCRIPTION_DEVICE_LIMIT_DISCLAIMER,
   SUBSCRIPTION_DEVICE_LIMIT_TITLE,
@@ -178,11 +184,29 @@ function Subscription() {
   const [removingBillingProfile, setRemovingBillingProfile] = useState(false);
   const [selectedCheckoutMethod, setSelectedCheckoutMethod] = useState('card');
   const [applePayArmed, setApplePayArmed] = useState(false);
+  const [previewContext, setPreviewContext] = useState(() => {
+    const chapterId = searchParams.get('chapter');
+    if (chapterId) {
+      savePreviewReturnContext({ courseId: chapterId, lessonId: searchParams.get('content') || '' });
+    }
+    return readPreviewReturnContext();
+  });
+  const [previewCourse, setPreviewCourse] = useState(null);
+  const [continuingPreview, setContinuingPreview] = useState(false);
 
-  const displayPackages = packages.filter((pkg) => (
-    pkg.publicVisibility === 'coming_soon'
-    || (pkg.publicVisibility !== 'hidden' && pkg.isActive !== false)
-  ));
+  const unlockingPackageIds = new Set(previewCourse?.unlockingPackageIds || []);
+  // Tiers that unlock the chapter the member was previewing come first.
+  const displayPackages = packages
+    .filter((pkg) => (
+      pkg.publicVisibility === 'coming_soon'
+      || (pkg.publicVisibility !== 'hidden' && pkg.isActive !== false)
+    ))
+    .sort((left, right) => Number(unlockingPackageIds.has(right._id)) - Number(unlockingPackageIds.has(left._id)));
+  const previewCourseTitle = getLocalizedField(previewCourse, 'title', locale) || previewContext?.courseTitle || '';
+  const previewChapterUnlocked = Boolean(previewCourse?.accessContext?.hasCourseAccess);
+  const previewAttribution = previewContext
+    ? { source: FREE_PREVIEW_SOURCE, previewCourseId: previewContext.courseId }
+    : {};
 
   const tapChargeId = searchParams.get('tap_id');
   const recoverySubscription = activeSubscription?.status === 'grace_period' ? activeSubscription : null;
@@ -284,6 +308,54 @@ function Subscription() {
   }, [hasAcceptedCurrentPlatformNotice, isRTL, showError]);
 
   useEffect(() => {
+    if (!previewContext?.courseId) {
+      setPreviewCourse(null);
+      return undefined;
+    }
+
+    // Refetches after activation so the chapter's access context reflects the new plan.
+    let cancelled = false;
+    coursesAPI.getById(previewContext.courseId)
+      .then((response) => {
+        if (!cancelled) setPreviewCourse(response.data);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewCourse(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewContext?.courseId, activeSubscription?._id, activeSubscription?.status]);
+
+  const dismissPreviewContext = () => {
+    clearPreviewReturnContext();
+    setPreviewContext(null);
+  };
+
+  const handleContinueWatching = async () => {
+    if (!previewContext?.courseId) return;
+
+    setContinuingPreview(true);
+    try {
+      await coursesAPI.enroll(previewContext.courseId).catch((error) => {
+        if (error.response?.data?.error !== 'Already enrolled in this course') {
+          throw error;
+        }
+      });
+      const targetPath = previewContext.lessonId
+        ? `/development/${previewContext.lessonId}`
+        : `/chapters/${previewContext.courseId}`;
+      dismissPreviewContext();
+      navigate(targetPath);
+    } catch (error) {
+      showError(error.response?.data?.error || (isRTL ? 'تعذر فتح الفصل الآن.' : 'We could not open the chapter right now.'));
+    } finally {
+      setContinuingPreview(false);
+    }
+  };
+
+  useEffect(() => {
     if (!user?.phone?.countryCode && !user?.phone?.number) {
       return;
     }
@@ -313,6 +385,7 @@ function Subscription() {
             payment.paymentType === 'billing_profile_setup' ? 'add_payment_info' : 'purchase',
             {
               metadata: {
+                ...previewAttribution,
                 paymentType: payment.paymentType || '',
                 currency: payment.currency || checkoutCurrency,
                 value: Number(payment.amount || checkoutAmount || 0),
@@ -435,6 +508,7 @@ function Subscription() {
       setShowCheckout(true);
       void trackAnalyticsEvent('begin_checkout', {
         metadata: {
+          ...previewAttribution,
           subscriptionId: nextSubscription?._id || '',
           packageId,
           packageName: selectedPackage?.name || '',
@@ -476,6 +550,7 @@ function Subscription() {
       if (payment?.status === 'captured' || payment?.status === 'approved') {
         void trackAnalyticsEvent('purchase', {
           metadata: {
+            ...previewAttribution,
             subscriptionId,
             checkoutMethod: 'saved_card',
             currency: payment.currency || checkoutCurrency,
@@ -639,6 +714,7 @@ function Subscription() {
         isBillingProfileSetupCheckout ? 'add_payment_info' : 'purchase',
         {
           metadata: {
+            ...previewAttribution,
             subscriptionId: checkoutSubscription?._id || '',
             checkoutMethod,
             currency: payment.currency || checkoutCurrency,
@@ -701,6 +777,7 @@ function Subscription() {
     if (payment?.status === 'captured' || payment?.status === 'approved') {
       void trackAnalyticsEvent('purchase', {
         metadata: {
+          ...previewAttribution,
           subscriptionId: checkoutSubscription?._id || '',
           checkoutMethod,
           currency: payment.currency || checkoutCurrency,
@@ -926,6 +1003,86 @@ function Subscription() {
           </div>
         </div>
       </motion.div>
+
+      {previewContext && activeSubscription?.status === 'active' && previewCourse && !previewChapterUnlocked && (
+        <motion.div variants={fadeInUp} className="card mb-8 border-amber-200 bg-amber-50">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-amber-900 mb-1">
+                {isRTL ? `باقتك الحالية لا تشمل "${previewCourseTitle}"` : `Your current plan doesn't include "${previewCourseTitle}"`}
+              </h2>
+              <p className="text-sm text-amber-800/90">
+                {isRTL ? 'تواصل معنا وسنساعدك في الانتقال إلى باقة تشمل هذا الفصل.' : "Get in touch and we'll help you move to a plan that includes this chapter."}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button type="button" onClick={() => navigate('/contact-us')} className="btn-primary justify-center whitespace-nowrap">
+                {isRTL ? 'تواصل معنا' : 'Contact Us'}
+              </button>
+              <button type="button" onClick={dismissPreviewContext} className="btn-secondary justify-center whitespace-nowrap">
+                {isRTL ? 'لاحقًا' : 'Later'}
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {previewContext && activeSubscription?.status === 'active' && previewChapterUnlocked && !paymentSyncing && (
+        <motion.div variants={fadeInUp} className="card mb-8 border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-cyan-50">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div className="flex items-start gap-4">
+              <div className="w-12 h-12 shrink-0 rounded-xl bg-white border border-emerald-200 flex items-center justify-center">
+                <span className="text-2xl">🎬</span>
+              </div>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900 mb-1">
+                  {isRTL ? 'اشتراكك جاهز! تابع المشاهدة' : "You're all set! Continue watching"}
+                </h2>
+                <p className="text-sm text-gray-500">
+                  {previewCourseTitle
+                    ? (isRTL ? `عُد إلى "${previewCourseTitle}" من حيث توقفت.` : `Jump back into "${previewCourseTitle}" right where you left off.`)
+                    : (isRTL ? 'عُد إلى الفصل من حيث توقفت.' : 'Jump back into the chapter right where you left off.')}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <button
+                type="button"
+                onClick={handleContinueWatching}
+                disabled={continuingPreview}
+                className="btn-primary justify-center whitespace-nowrap"
+              >
+                {continuingPreview
+                  ? (isRTL ? 'جارٍ الفتح...' : 'Opening...')
+                  : (isRTL ? 'تابع المشاهدة ←' : 'Continue Watching →')}
+              </button>
+              <button type="button" onClick={dismissPreviewContext} className="btn-secondary justify-center whitespace-nowrap">
+                {isRTL ? 'لاحقًا' : 'Later'}
+              </button>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {previewContext && !activeSubscription && previewCourseTitle && (
+        <motion.div variants={fadeInUp} className="card mb-8 border-primary-200 bg-gradient-to-r from-primary-500/8 via-white to-cyan-500/8">
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 shrink-0 rounded-xl bg-white border border-primary-100 flex items-center justify-center">
+              <span className="text-2xl">🔓</span>
+            </div>
+            <div>
+              <h2 className="text-lg font-semibold text-gray-900 mb-1">
+                {isRTL ? `اشترك لمتابعة مشاهدة "${previewCourseTitle}"` : `Subscribe to continue watching "${previewCourseTitle}"`}
+              </h2>
+              <p className="text-sm text-gray-500">
+                {unlockingPackageIds.size > 0
+                  ? (isRTL ? 'الباقات المميزة بـ "تشمل هذا الفصل" تفتح كل محتوياته فورًا بعد الدفع.' : 'Plans marked "Includes this chapter" unlock every content right after checkout.')
+                  : (isRTL ? 'اختر باقتك وسنعيدك إلى الفصل بعد الدفع.' : "Pick your plan and we'll bring you back to the chapter after checkout.")}
+              </p>
+            </div>
+          </div>
+        </motion.div>
+      )}
 
       {paymentSyncing && (
         <div className="card border-primary-200 bg-primary-50 mb-8">
@@ -1499,6 +1656,7 @@ function Subscription() {
             const accessNames = getPackageAccessNames(pkg);
             const packageSaleSummary = getPackageSaleSummary(pkg);
             const selectedOptionOnSale = hasBillingSale(selectedOption);
+            const unlocksPreviewChapter = unlockingPackageIds.has(pkg._id);
 
             return (
               <motion.div
@@ -1506,7 +1664,7 @@ function Subscription() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: index * 0.1 }}
-                className="card-hover flex flex-col"
+                className={`card-hover flex flex-col ${unlocksPreviewChapter ? 'ring-2 ring-primary-300' : ''}`}
               >
                 <div className="flex-1">
                   <div className="flex items-start justify-between gap-3 mb-3">
@@ -1519,6 +1677,11 @@ function Subscription() {
                       )}
                     </div>
                     <div className="flex flex-col items-end gap-2">
+                      {unlocksPreviewChapter && (
+                        <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-600 border border-primary-100 whitespace-nowrap">
+                          {isRTL ? 'تشمل هذا الفصل' : 'Includes this chapter'}
+                        </span>
+                      )}
                       {isComingSoon && (
                         <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 border border-amber-100">
                           {isRTL ? 'قريبًا' : 'Coming Soon'}

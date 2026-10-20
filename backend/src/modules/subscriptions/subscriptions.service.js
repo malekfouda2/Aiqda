@@ -451,6 +451,32 @@ export const resolveAccessiblePackageIds = async (rootPackageId) => {
   return [...visited];
 };
 
+// Packages whose access tree (directly or through included tiers) covers the course.
+export const getPackageIdsGrantingCourse = async (courseId) => {
+  const normalizedCourseId = courseId.toString();
+  const packages = await SubscriptionPackage.find().select('courses includedPackages').lean();
+  const packagesById = new Map(packages.map((pkg) => [pkg._id.toString(), pkg]));
+
+  const grantsCourse = (packageId, visited = new Set()) => {
+    if (visited.has(packageId)) {
+      return false;
+    }
+    visited.add(packageId);
+
+    const pkg = packagesById.get(packageId);
+    if (!pkg) {
+      return false;
+    }
+
+    return (pkg.courses || []).some((id) => id.toString() === normalizedCourseId)
+      || (pkg.includedPackages || []).some((id) => grantsCourse(id.toString(), visited));
+  };
+
+  return packages
+    .map((pkg) => pkg._id.toString())
+    .filter((packageId) => grantsCourse(packageId));
+};
+
 export const getSubscriptionAccessContext = async (userId, courseId = null) => {
   const subscription = await Subscription.findOne(
     buildCurrentSubscriptionAccessQuery(userId, new Date())

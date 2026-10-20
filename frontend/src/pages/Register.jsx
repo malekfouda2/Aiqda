@@ -5,6 +5,7 @@ import useAuthStore from '../store/authStore';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import PlatformNoticeModal from '../components/PlatformNoticeModal';
 import { useLocale } from '../i18n/useLocale';
+import { getLocationPath } from '../utils/freePreview';
 import { trackAnalyticsEvent } from '../utils/analytics';
 
 function Register() {
@@ -18,7 +19,7 @@ function Register() {
   const { register, isLoading, error } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
-  const requestedPath = location.state?.from?.pathname || '';
+  const requestedPath = getLocationPath(location.state?.from);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -45,7 +46,7 @@ function Register() {
         { locale: isRTL ? 'ar' : 'en', path: '/register' },
         { sendToGa: false }
       );
-      navigate('/dashboard');
+      navigate(requestedPath || '/dashboard', { replace: true });
       return;
     }
 
@@ -170,7 +171,7 @@ function Register() {
           <div className="text-center space-y-3">
             <p className="text-gray-500">
               {isRTL ? 'لديك حساب بالفعل؟ ' : 'Already have an account? '}
-              <Link to="/login" className="text-primary-500 hover:text-primary-600 font-medium transition-colors">
+              <Link to="/login" state={location.state} className="text-primary-500 hover:text-primary-600 font-medium transition-colors">
                 {isRTL ? 'سجّل الدخول' : 'Sign in'}
               </Link>
             </p>

@@ -460,3 +460,41 @@ test('production cors allows apex and www website origins', async () => {
   assert.equal(wwwResponse.status, 200);
   assert.equal(wwwResponse.headers['access-control-allow-origin'], 'https://www.aiqda.pro');
 });
+
+test('admin analytics reports the free preview conversion funnel', async () => {
+  const admin = await createUser({ role: 'admin' });
+  const send = (eventType, metadata = {}) => request(suite.app)
+    .post('/api/analytics/public')
+    .send({
+      eventType,
+      path: '/development/preview',
+      visitorId: 'visitor_preview',
+      sessionId: 'session_preview',
+      metadata,
+    });
+
+  const previewMetadata = { source: 'free_preview', courseId: 'chapter_1' };
+  for (const eventType of ['free_preview_start', 'free_preview_start', 'free_preview_complete', 'paywall_view', 'paywall_cta_click']) {
+    assert.equal((await send(eventType, previewMetadata)).status, 204);
+  }
+  assert.equal((await send('begin_checkout', previewMetadata)).status, 204);
+  assert.equal((await send('purchase', previewMetadata)).status, 204);
+  // Purchases outside the preview flow must not count toward it.
+  assert.equal((await send('purchase')).status, 204);
+
+  const response = await request(suite.app)
+    .get('/api/analytics/admin/measurement-center')
+    .set(authHeader(admin.token));
+  assert.equal(response.status, 200);
+
+  const steps = Object.fromEntries(
+    response.body.internal.analytics.freePreviewFunnel.steps.map((step) => [step.key, step])
+  );
+  assert.equal(steps.free_preview_start.count, 2);
+  assert.equal(steps.free_preview_complete.count, 1);
+  assert.equal(steps.paywall_view.count, 1);
+  assert.equal(steps.paywall_cta_click.count, 1);
+  assert.equal(steps.begin_checkout.count, 1);
+  assert.equal(steps.purchase.count, 1);
+  assert.equal(steps.purchase.conversionRate, 50);
+});

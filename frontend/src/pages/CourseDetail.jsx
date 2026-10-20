@@ -10,6 +10,8 @@ import ShareButtons from '../components/ShareButtons';
 import { BRAND_NAMES, getLocalizedField } from '../i18n/translations';
 import { useLocale } from '../i18n/useLocale';
 import { getCourseJourney, getEntityId, getLessonProgressState } from '../utils/courseNavigation';
+import { trackAnalyticsEvent } from '../utils/analytics';
+import { FREE_PREVIEW_SOURCE, buildSubscribeUrl, savePreviewReturnContext } from '../utils/freePreview';
 
 function CourseDetail() {
   const { locale, isRTL } = useLocale();
@@ -64,6 +66,14 @@ function CourseDetail() {
   const hasActiveCourseSubscription = isAdminPreviewing || (courseAccessContext?.hasActiveSubscription ?? hasSubscription);
   const hasCurrentCourseAccess = isAdminPreviewing || (courseAccessContext?.hasCourseAccess ?? false);
   const canResumeEnrolledCourse = isMemberViewActive && hasActiveCourseSubscription && hasCurrentCourseAccess;
+  const freePreviewLesson = lessons.find((lesson) => lesson.isFreePreview) || null;
+  const canOfferFreePreview = Boolean(freePreviewLesson) && !canResumeEnrolledCourse;
+  const freePreviewPath = freePreviewLesson ? `/development/${freePreviewLesson._id}` : '';
+  const secondLessonId = freePreviewLesson
+    ? getEntityId(lessons[lessons.findIndex((lesson) => lesson._id === freePreviewLesson._id) + 1]) || ''
+    : '';
+  const subscribeUrl = buildSubscribeUrl(id, secondLessonId);
+  const freePreviewAuthState = { from: { pathname: freePreviewPath } };
 
   const fetchData = async () => {
     setLoading(true);
@@ -105,6 +115,17 @@ function CourseDetail() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubscribeClick = (placement) => {
+    savePreviewReturnContext({
+      courseId: id,
+      lessonId: secondLessonId,
+      courseTitle: getLocalizedField(course, 'title', locale),
+    });
+    void trackAnalyticsEvent('paywall_cta_click', {
+      metadata: { source: FREE_PREVIEW_SOURCE, courseId: id, placement },
+    });
   };
 
   const handleEnroll = async () => {
@@ -350,14 +371,22 @@ function CourseDetail() {
                                 : (isRTL ? 'ابدأ الفصل ←' : 'Start Chapter →')}
                           </Link>
                         ) : (
-                          <Link
-                            to="/dashboard/subscription"
-                            className="btn-primary w-full px-5 py-3 text-base leading-tight"
-                          >
-                            {hasActiveCourseSubscription
-                              ? (isRTL ? 'غيّر الباقة ←' : 'Change Package →')
-                              : (isRTL ? 'فعّل الاشتراك ←' : 'Activate Subscription →')}
-                          </Link>
+                          <>
+                            <Link
+                              to={subscribeUrl}
+                              onClick={() => handleSubscribeClick('chapter_panel')}
+                              className="btn-primary w-full px-5 py-3 text-base leading-tight"
+                            >
+                              {hasActiveCourseSubscription
+                                ? (isRTL ? 'غيّر الباقة ←' : 'Change Package →')
+                                : (isRTL ? 'فعّل الاشتراك ←' : 'Activate Subscription →')}
+                            </Link>
+                            {canOfferFreePreview && (
+                              <Link to={freePreviewPath} className="btn-secondary w-full px-5 py-3 text-base leading-tight">
+                                {isRTL ? 'شاهد المحتوى المجاني' : 'Watch Free Content'}
+                              </Link>
+                            )}
+                          </>
                         )}
                         <a href="#chapter-roadmap" className="btn-secondary w-full px-5 py-3 text-base leading-tight">
                           {isRTL ? 'استعرض المسار' : 'View Roadmap'}
@@ -368,29 +397,98 @@ function CourseDetail() {
                     <>
                       <div className="text-center mb-6">
                         <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-200">
-                          <span className="text-3xl">🎓</span>
+                          <span className="text-3xl">{canOfferFreePreview ? '🎁' : '🎓'}</span>
                         </div>
                         <p className="text-gray-500 text-sm">{isRTL ? 'ابدأ رحلة تطويرك' : 'Start your development journey'}</p>
                       </div>
-                      <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 mb-4">
-                        <p className="font-medium text-gray-900 mb-1">
-                          {hasActiveCourseSubscription
-                            ? (isRTL ? 'أنت جاهز للتسجيل' : "You're ready to enroll")
-                            : (isRTL ? 'تحتاج اشتراكًا نشطًا أولًا' : 'You need an active subscription first')}
-                        </p>
-                        <p className="text-sm text-gray-500">
-                          {hasActiveCourseSubscription
-                            ? (isRTL ? 'بمجرد التسجيل ستحصل على مسار تعلم منظم داخل الفصل.' : 'Once enrolled, you will get a guided chapter path and resume flow.')
-                            : (isRTL ? 'فعّل اشتراكك للوصول إلى هذا الفصل ومحتواه.' : 'Activate your subscription to access this chapter and its content.')}
-                        </p>
+
+                      {canOfferFreePreview && (
+                        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 mb-4">
+                          <p className="font-medium text-emerald-800 mb-1">
+                            {isRTL ? 'شاهد أول محتوى مجانًا' : 'Watch the first content free'}
+                          </p>
+                          <p className="text-sm text-emerald-700/90">
+                            {user
+                              ? (isRTL
+                                ? `"${getLocalizedField(freePreviewLesson, 'title', locale)}" متاح لك الآن بدون اشتراك.`
+                                : `"${getLocalizedField(freePreviewLesson, 'title', locale)}" is open to you now, no subscription needed.`)
+                              : (isRTL
+                                ? 'أنشئ حسابًا مجانيًا لمشاهدة أول محتوى في هذا الفصل بدون اشتراك.'
+                                : 'Create a free account to watch the first content of this chapter, no subscription needed.')}
+                          </p>
+                        </div>
+                      )}
+
+                      {!canOfferFreePreview && (
+                        <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 mb-4">
+                          <p className="font-medium text-gray-900 mb-1">
+                            {hasActiveCourseSubscription
+                              ? (isRTL ? 'أنت جاهز للتسجيل' : "You're ready to enroll")
+                              : (isRTL ? 'تحتاج اشتراكًا نشطًا أولًا' : 'You need an active subscription first')}
+                          </p>
+                          <p className="text-sm text-gray-500">
+                            {hasActiveCourseSubscription
+                              ? (isRTL ? 'بمجرد التسجيل ستحصل على مسار تطوير منظم داخل الفصل.' : 'Once enrolled, you will get a guided chapter path and resume flow.')
+                              : (isRTL ? 'فعّل اشتراكك للوصول إلى هذا الفصل ومحتواه.' : 'Activate your subscription to access this chapter and its content.')}
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="space-y-3">
+                        {canOfferFreePreview && !user && (
+                          <>
+                            <Link
+                              to="/register"
+                              state={freePreviewAuthState}
+                              className="btn-primary w-full px-5 py-3 text-base leading-tight"
+                            >
+                              {isRTL ? 'أنشئ حسابًا وشاهد مجانًا ←' : 'Sign Up & Watch Free →'}
+                            </Link>
+                            <Link
+                              to="/login"
+                              state={freePreviewAuthState}
+                              className="btn-secondary w-full px-5 py-3 text-base leading-tight"
+                            >
+                              {isRTL ? 'لديك حساب؟ سجّل الدخول' : 'Have an account? Sign In'}
+                            </Link>
+                          </>
+                        )}
+
+                        {canOfferFreePreview && user && (
+                          <Link to={freePreviewPath} className="btn-primary w-full px-5 py-3 text-base leading-tight">
+                            {isRTL ? 'شاهد المحتوى المجاني ←' : 'Watch Free Content →'}
+                          </Link>
+                        )}
+
+                        {user && (hasActiveCourseSubscription && hasCurrentCourseAccess ? (
+                          <button
+                            onClick={handleEnroll}
+                            disabled={enrolling}
+                            className={`${canOfferFreePreview ? 'btn-secondary' : 'btn-primary'} w-full px-5 py-3 text-base leading-tight`}
+                          >
+                            {enrolling ? (isRTL ? 'جارٍ التسجيل...' : 'Enrolling...') : (isRTL ? 'سجّل الآن ←' : 'Enroll Now →')}
+                          </button>
+                        ) : (
+                          <Link
+                            to={subscribeUrl}
+                            onClick={() => handleSubscribeClick('chapter_panel')}
+                            className={`${canOfferFreePreview ? 'btn-secondary' : 'btn-primary'} w-full px-5 py-3 text-base leading-tight`}
+                          >
+                            {hasActiveCourseSubscription
+                              ? (isRTL ? 'رقِّ الباقة لفتح الفصل ←' : 'Upgrade to Unlock Chapter →')
+                              : (isRTL ? `اشترك لفتح كل المحتويات (${lessons.length}) ←` : `Subscribe to Unlock All ${lessons.length} Contents →`)}
+                          </Link>
+                        ))}
+
+                        {!user && !canOfferFreePreview && (
+                          <button
+                            onClick={handleEnroll}
+                            className="btn-primary w-full px-5 py-3 text-base leading-tight"
+                          >
+                            {isRTL ? 'سجّل الآن ←' : 'Enroll Now →'}
+                          </button>
+                        )}
                       </div>
-                      <button
-                        onClick={handleEnroll}
-                        disabled={enrolling}
-                        className="btn-primary w-full px-5 py-3 text-base leading-tight"
-                      >
-                        {enrolling ? (isRTL ? 'جارٍ التسجيل...' : 'Enrolling...') : (isRTL ? 'سجّل الآن ←' : 'Enroll Now →')}
-                      </button>
                     </>
                   )}
                 </div>
@@ -511,6 +609,11 @@ function CourseDetail() {
                             <h3 className="font-medium text-gray-900 truncate">
                               {getLocalizedField(lesson, 'title', locale)}
                             </h3>
+                            {canOfferFreePreview && lesson.isFreePreview && (
+                              <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-600 text-xs font-medium border border-emerald-200">
+                                {isRTL ? '🎁 مجاني' : '🎁 Free'}
+                              </span>
+                            )}
                             {isMemberViewActive && recommendedLesson?._id === lesson._id && !getLessonProgressState(lesson, courseJourney.progressMap).isQualified && (
                               <span className="px-2.5 py-1 rounded-full bg-primary-500/10 text-primary-500 text-xs font-medium border border-primary-100">
                                 {isRTL ? 'الخطوة التالية' : 'Up Next'}
@@ -573,19 +676,27 @@ function CourseDetail() {
                               ? (isRTL ? 'تابع ←' : 'Continue →')
                               : (isRTL ? 'ابدأ ←' : 'Start →')}
                         </Link>
-                      ) : isMemberViewActive ? (
+                      ) : lesson.isFreePreview ? (
                         <Link
-                          to="/dashboard/subscription"
-                          className="btn-secondary justify-center whitespace-nowrap"
+                          to={user ? freePreviewPath : '/register'}
+                          state={user ? undefined : freePreviewAuthState}
+                          className="btn-primary justify-center whitespace-nowrap"
                         >
-                          {hasActiveCourseSubscription
-                            ? (isRTL ? 'غيّر الباقة ←' : 'Change Package →')
-                            : (isRTL ? 'فعّل الاشتراك ←' : 'Activate Subscription →')}
+                          {isRTL ? 'شاهد مجانًا ←' : 'Watch Free →'}
                         </Link>
-                      ) : (
+                      ) : user && hasActiveCourseSubscription && hasCurrentCourseAccess ? (
                         <div className="text-sm text-gray-400 whitespace-nowrap">
                           {isRTL ? 'سجّل للوصول' : 'Enroll to unlock'}
                         </div>
+                      ) : (
+                        <Link
+                          to={user ? subscribeUrl : '/register'}
+                          state={user ? undefined : freePreviewAuthState}
+                          onClick={user ? () => handleSubscribeClick('chapter_roadmap') : undefined}
+                          className="btn-secondary justify-center whitespace-nowrap"
+                        >
+                          {isRTL ? '🔒 اشترك للفتح' : '🔒 Subscribe to Unlock'}
+                        </Link>
                       )}
                     </div>
                   </motion.div>

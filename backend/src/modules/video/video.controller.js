@@ -1,4 +1,5 @@
 import * as videoService from './video.service.js';
+import { buildLessonAccessErrorBody } from '../lessons/lessonAccess.js';
 
 export const getVimeoVideos = async (req, res) => {
   try {
@@ -40,7 +41,7 @@ export const getVideoEmbedData = async (req, res) => {
     );
     res.json(embedData);
   } catch (error) {
-    res.status(403).json({ error: error.message });
+    res.status(403).json(buildLessonAccessErrorBody(error));
   }
 };
 

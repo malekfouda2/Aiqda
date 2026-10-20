@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import useAuthStore from '../store/authStore';
 import SocialAuthButtons from '../components/SocialAuthButtons';
 import { useLocale } from '../i18n/useLocale';
+import { getLocationPath } from '../utils/freePreview';
 import { getDefaultRouteForRole } from '../utils/roles';
 
 function Login() {
@@ -13,7 +14,7 @@ function Login() {
   const { login, isLoading, error } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
-  const requestedPath = location.state?.from?.pathname || '';
+  const requestedPath = getLocationPath(location.state?.from);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -120,7 +121,7 @@ function Login() {
           <div className="text-center">
             <p className="text-gray-500">
               {isRTL ? 'ليس لديك حساب؟ ' : "Don't have an account? "}
-              <Link to="/register" className="text-primary-500 hover:text-primary-600 font-medium transition-colors">
+              <Link to="/register" state={location.state} className="text-primary-500 hover:text-primary-600 font-medium transition-colors">
                 {isRTL ? 'أنشئ حسابًا' : 'Sign up'}
               </Link>
             </p>

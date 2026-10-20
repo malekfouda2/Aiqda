@@ -854,6 +854,32 @@ function RetentionGrid({ rows }) {
   );
 }
 
+function FunnelSteps({ steps = [] }) {
+  return (
+    <div className="space-y-4">
+      {steps.map((step, index) => {
+        const previousCount = index === 0 ? step.count : (steps[index - 1]?.count || 0);
+        const relativeRate = previousCount > 0 ? (step.count / previousCount) * 100 : 100;
+        return (
+          <div key={step.key} className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-gray-700">{step.label}</span>
+              <span className="text-sm font-semibold text-gray-900">{formatInteger(step.count)}</span>
+            </div>
+            <div className="h-3 rounded-full bg-white">
+              <div className="h-3 rounded-full bg-gradient-to-r from-primary-500 to-cyan-400" style={{ width: `${Math.max(8, step.conversionRate)}%` }} />
+            </div>
+            <div className="mt-2 flex items-center justify-between text-xs text-gray-400">
+              <span>{formatPercent(step.conversionRate)} of total</span>
+              <span>{formatPercent(relativeRate)} from previous</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function AdminAnalyticsMeasurements() {
   const { isRTL } = useLocale();
   const { showError } = useUIStore();
@@ -921,6 +947,7 @@ function AdminAnalyticsMeasurements() {
   const internalTechnology = internal.analytics?.technology || {};
   const internalCommerce = internal.analytics?.commerce || {};
   const internalFunnel = internal.analytics?.funnel || {};
+  const internalFreePreviewFunnel = internal.analytics?.freePreviewFunnel || {};
   const internalOverview = internal.overview || {};
   const ga4Summary = ga4.overview?.summary || {};
   const internalTrendRows = toInternalTrendRows(internal.analytics?.trends || []);
@@ -1058,27 +1085,11 @@ function AdminAnalyticsMeasurements() {
 
       <div className="grid gap-6 2xl:grid-cols-2">
         <Card title="Platform Funnel" subtitle="Internal tracked subscription/payment funnel">
-          <div className="space-y-4">
-            {(internalFunnel.steps || []).map((step, index) => {
-              const previousCount = index === 0 ? step.count : (internalFunnel.steps?.[index - 1]?.count || 0);
-              const relativeRate = previousCount > 0 ? (step.count / previousCount) * 100 : 100;
-              return (
-                <div key={step.key} className="rounded-2xl border border-gray-100 bg-gray-50 p-4">
-                  <div className="mb-2 flex items-center justify-between gap-3">
-                    <span className="text-sm font-medium text-gray-700">{step.label}</span>
-                    <span className="text-sm font-semibold text-gray-900">{formatInteger(step.count)}</span>
-                  </div>
-                  <div className="h-3 rounded-full bg-white">
-                    <div className="h-3 rounded-full bg-gradient-to-r from-primary-500 to-cyan-400" style={{ width: `${Math.max(8, step.conversionRate)}%` }} />
-                  </div>
-                  <div className="mt-2 flex items-center justify-between text-xs text-gray-400">
-                    <span>{formatPercent(step.conversionRate)} of total</span>
-                    <span>{formatPercent(relativeRate)} from previous</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <FunnelSteps steps={internalFunnel.steps} />
+        </Card>
+
+        <Card title="Free Preview Funnel" subtitle="First-content previews converting to subscriptions">
+          <FunnelSteps steps={internalFreePreviewFunnel.steps} />
         </Card>
 
         <Card title="GA4 Purchase Journey" subtitle="Google Analytics commerce path">

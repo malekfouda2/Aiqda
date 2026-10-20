@@ -1,16 +1,25 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { analyticsAPI, lessonsAPI, quizzesAPI, videoAPI } from '../services/api';
+import { analyticsAPI, coursesAPI, lessonsAPI, quizzesAPI, videoAPI } from '../services/api';
 import useAuthStore from '../store/authStore';
 import useUIStore from '../store/uiStore';
 import LoadingSpinner from '../components/LoadingSpinner';
 import VimeoPlayer from '../components/VimeoPlayer';
+import PreviewPaywall from '../components/PreviewPaywall';
 import { pageVariants, fadeInUp } from '../utils/animations';
 import { downloadBlobResponse } from '../utils/download';
 import { getLocalizedField } from '../i18n/translations';
 import { useLocale } from '../i18n/useLocale';
 import { getCourseJourney, getEntityId } from '../utils/courseNavigation';
+import { trackAnalyticsEvent } from '../utils/analytics';
+import {
+  FREE_PREVIEW_COMPLETE_PERCENTAGE,
+  FREE_PREVIEW_SOURCE,
+  buildSubscribeUrl,
+  isLessonLockReason,
+  savePreviewReturnContext,
+} from '../utils/freePreview';
 
 function LessonView() {
   const { locale, isRTL } = useLocale();
@@ -28,6 +37,11 @@ function LessonView() {
   const [answers, setAnswers] = useState([]);
   const [quizResult, setQuizResult] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [access, setAccess] = useState(null);
+  const [lockInfo, setLockInfo] = useState(null);
+  const [previewWatchPct, setPreviewWatchPct] = useState(0);
+  const previewEventsRef = useRef({ started: null, completed: null });
+  const isFreePreview = access?.mode === 'free_preview';
   const viewerWatermark = useMemo(() => {
     if (!user) {
       return null;
@@ -103,15 +117,35 @@ function LessonView() {
     setLoading(true);
     setShowQuiz(false);
     setQuizResult(null);
+    setLockInfo(null);
+    setPreviewWatchPct(0);
     try {
       const [lessonRes, quizRes, videoRes] = await Promise.all([
-        lessonsAPI.getById(id),
+        lessonsAPI.getById(id).catch((error) => ({ error })),
         quizzesAPI.getByLesson(id).catch(() => null),
         videoAPI.getEmbed(id).catch(() => null)
       ]);
+
+      if (lessonRes.error) {
+        const lockData = lessonRes.error.response?.data;
+        if (lessonRes.error.response?.status !== 403 || !isLessonLockReason(lockData?.code)) {
+          throw lessonRes.error;
+        }
+
+        // Content beyond the free preview: show the subscribe gate instead of the player.
+        setLesson(null);
+        setAccess(null);
+        setLockInfo(lockData);
+        const courseLessonsRes = await lessonsAPI.getByCourse(lockData.course?._id).catch(() => ({ data: [] }));
+        setCourseLessons(courseLessonsRes.data || []);
+        setCourseProgressData(null);
+        return;
+      }
+
       const lessonData = lessonRes.data.lesson;
 
       setLesson(lessonData);
+      setAccess(lessonRes.data.access || null);
       setProgress(lessonRes.data.progress);
       setVideoData(videoRes?.data || null);
 
@@ -144,6 +178,12 @@ function LessonView() {
   };
 
   const handleProgressUpdate = useCallback(async (percentage) => {
+    // Free preview watches stay local: they never reach creator watch analytics.
+    if (isFreePreview) {
+      setPreviewWatchPct((current) => Math.max(current, percentage));
+      return;
+    }
+
     try {
       const response = await lessonsAPI.updateProgress(id, percentage);
       setProgress(response.data);
@@ -151,7 +191,45 @@ function LessonView() {
     } catch (error) {
       console.error('Failed to update progress:', error);
     }
-  }, [id, syncCourseProgressEntry]);
+  }, [id, isFreePreview, syncCourseProgressEntry]);
+
+  const previewEventMetadata = useMemo(() => ({
+    source: FREE_PREVIEW_SOURCE,
+    courseId: getEntityId(lesson?.course) || '',
+    lessonId: id,
+  }), [id, lesson?.course]);
+
+  useEffect(() => {
+    if (!isFreePreview || !lesson || previewEventsRef.current.started === id) return;
+    previewEventsRef.current.started = id;
+    void trackAnalyticsEvent('free_preview_start', { metadata: previewEventMetadata });
+  }, [id, isFreePreview, lesson, previewEventMetadata]);
+
+  useEffect(() => {
+    if (!isFreePreview || previewWatchPct < FREE_PREVIEW_COMPLETE_PERCENTAGE || previewEventsRef.current.completed === id) return;
+    previewEventsRef.current.completed = id;
+    void trackAnalyticsEvent('free_preview_complete', { metadata: previewEventMetadata });
+  }, [id, isFreePreview, previewEventMetadata, previewWatchPct]);
+
+  const enrollAndReload = async (courseId) => {
+    if (!courseId) return;
+    try {
+      await coursesAPI.enroll(courseId);
+      showSuccess(isRTL ? 'تم التسجيل في الفصل بنجاح!' : 'Successfully enrolled in the chapter!');
+      await fetchData();
+    } catch (error) {
+      showError(error.response?.data?.error || (isRTL ? 'تعذر التسجيل' : 'Failed to enroll'));
+    }
+  };
+
+  const handlePreviewSubscribeClick = (placement) => {
+    savePreviewReturnContext({
+      courseId: previewEventMetadata.courseId,
+      lessonId: nextLessonAfterCompletion?._id || '',
+      courseTitle: getLocalizedField(lesson?.course, 'title', locale),
+    });
+    void trackAnalyticsEvent('paywall_cta_click', { metadata: { ...previewEventMetadata, placement } });
+  };
 
   const handleSubmitQuiz = async () => {
     if (answers.some(a => a === -1)) {
@@ -213,6 +291,24 @@ function LessonView() {
           </p>
         </motion.div>
       </motion.div>
+    );
+  }
+
+  if (lockInfo) {
+    return (
+      <div className="min-h-screen py-12 relative overflow-hidden">
+        <div className="absolute inset-0 mesh-gradient opacity-20" />
+        <div className="relative max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+          <PreviewPaywall
+            lockReason={lockInfo.code}
+            course={lockInfo.course}
+            lessonId={lockInfo.lessonId}
+            freePreviewLessonId={lockInfo.freePreviewLessonId}
+            remainingCount={Math.max(courseLessons.length - 1, 0)}
+            onEnroll={() => enrollAndReload(lockInfo.course?._id)}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -278,10 +374,16 @@ function LessonView() {
                     : `Content ${currentLessonPosition} of ${courseJourney.lessons.length || 1}`}
                 </span>
               )}
-              <span className="px-3 py-1.5 rounded-full bg-white border border-gray-200 text-sm text-gray-500">
-                {isRTL ? 'تقدم الفصل: ' : 'Chapter progress: '}
-                <span className="font-semibold text-primary-500">{chapterProgressPercentage}%</span>
-              </span>
+              {isFreePreview ? (
+                <span className="px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-sm font-medium text-emerald-600">
+                  {isRTL ? '🎁 محتوى مجاني' : '🎁 Free content'}
+                </span>
+              ) : (
+                <span className="px-3 py-1.5 rounded-full bg-white border border-gray-200 text-sm text-gray-500">
+                  {isRTL ? 'تقدم الفصل: ' : 'Chapter progress: '}
+                  <span className="font-semibold text-primary-500">{chapterProgressPercentage}%</span>
+                </span>
+              )}
               {nextLessonAfterCompletion && progress?.isQualified && (
                 <span className="px-3 py-1.5 rounded-full bg-primary-500/10 border border-primary-100 text-sm text-primary-500">
                   {isRTL ? 'التالي: ' : 'Up next: '}
@@ -316,39 +418,67 @@ function LessonView() {
                   </div>
                 )}
 
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div className="flex items-center gap-6">
-                    <div className="glass-dark px-4 py-3 rounded-xl">
-                      <p className="text-gray-500 text-sm">
-                        {isRTL ? 'نسبة المشاهدة: ' : 'Watch progress: '}<span className={`font-semibold ${watchPct >= minPct ? 'text-emerald-500' : 'text-primary-500'}`}>{watchPct}%</span>
-                      </p>
-                      <p className="text-gray-400 text-xs mt-0.5">
-                        {isRTL ? 'الحد الأدنى المطلوب: ' : 'Minimum required: '}{minPct}%
-                      </p>
-                    </div>
-                    {watchPct >= minPct && (
-                      <div className="flex items-center gap-2 text-emerald-500">
-                        <span className="text-lg">✅</span>
-                        <span className="text-sm font-medium">{isRTL ? 'تم استيفاء شرط المشاهدة' : 'Watch requirement met'}</span>
+                {isFreePreview ? (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3">
+                    <p className="text-sm text-emerald-700">
+                      {isRTL
+                        ? 'هذا المحتوى مجاني لكل الأعضاء. اشترك لفتح بقية الفصل والاختبارات والملفات الداعمة.'
+                        : 'This content is free for every member. Subscribe to unlock the rest of the chapter, quizzes and supporting files.'}
+                    </p>
+                    <Link
+                      to={buildSubscribeUrl(previewEventMetadata.courseId, nextLessonAfterCompletion?._id)}
+                      onClick={() => handlePreviewSubscribeClick('player_banner')}
+                      className="btn-secondary text-sm whitespace-nowrap"
+                    >
+                      {isRTL ? 'استعرض الباقات' : 'View Plans'}
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-6">
+                      <div className="glass-dark px-4 py-3 rounded-xl">
+                        <p className="text-gray-500 text-sm">
+                          {isRTL ? 'نسبة المشاهدة: ' : 'Watch progress: '}<span className={`font-semibold ${watchPct >= minPct ? 'text-emerald-500' : 'text-primary-500'}`}>{watchPct}%</span>
+                        </p>
+                        <p className="text-gray-400 text-xs mt-0.5">
+                          {isRTL ? 'الحد الأدنى المطلوب: ' : 'Minimum required: '}{minPct}%
+                        </p>
                       </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="w-40 h-2.5 bg-gray-100 rounded-full overflow-hidden border border-gray-200">
-                      <div
-                        className={`h-full rounded-full transition-all duration-500 ${
-                          watchPct >= minPct
-                            ? 'bg-gradient-to-r from-emerald-400 to-emerald-500'
-                            : 'bg-gradient-to-r from-primary-500 to-cyan-500'
-                        }`}
-                        style={{ width: `${Math.min(watchPct, 100)}%` }}
-                      />
+                      {watchPct >= minPct && (
+                        <div className="flex items-center gap-2 text-emerald-500">
+                          <span className="text-lg">✅</span>
+                          <span className="text-sm font-medium">{isRTL ? 'تم استيفاء شرط المشاهدة' : 'Watch requirement met'}</span>
+                        </div>
+                      )}
                     </div>
-                    <span className="text-xs text-gray-400 w-10 text-right">{watchPct}%</span>
+
+                    <div className="flex items-center gap-2">
+                      <div className="w-40 h-2.5 bg-gray-100 rounded-full overflow-hidden border border-gray-200">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ${
+                            watchPct >= minPct
+                              ? 'bg-gradient-to-r from-emerald-400 to-emerald-500'
+                              : 'bg-gradient-to-r from-primary-500 to-cyan-500'
+                          }`}
+                          style={{ width: `${Math.min(watchPct, 100)}%` }}
+                        />
+                      </div>
+                      <span className="text-xs text-gray-400 w-10 text-right">{watchPct}%</span>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
+
+              {isFreePreview && previewWatchPct >= FREE_PREVIEW_COMPLETE_PERCENTAGE && (
+                <PreviewPaywall
+                  variant="inline"
+                  lockReason={access?.lockReason}
+                  course={lesson.course}
+                  lessonId={nextLessonAfterCompletion?._id || ''}
+                  remainingCount={Math.max(courseJourney.lessons.length - 1, 0)}
+                  onEnroll={() => enrollAndReload(previewEventMetadata.courseId)}
+                />
+              )}
 
               {lesson.supportingFile && (
                 <motion.div
@@ -365,13 +495,23 @@ function LessonView() {
                       <h3 className="font-medium text-gray-900">{isRTL ? 'ملف داعم' : 'Supporting Document'}</h3>
                       <p className="text-gray-400 text-sm">{isRTL ? 'قم بتنزيل المادة المساندة للمحتوى' : 'Download the content material'}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleDownloadSupportingFile}
-                      className="btn-secondary text-sm"
-                    >
-                      {isRTL ? 'تنزيل' : 'Download'}
-                    </button>
+                    {isFreePreview ? (
+                      <Link
+                        to={buildSubscribeUrl(previewEventMetadata.courseId, nextLessonAfterCompletion?._id)}
+                        onClick={() => handlePreviewSubscribeClick('supporting_file')}
+                        className="btn-secondary text-sm whitespace-nowrap"
+                      >
+                        {isRTL ? '🔒 اشترك للتنزيل' : '🔒 Subscribe to download'}
+                      </Link>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleDownloadSupportingFile}
+                        className="btn-secondary text-sm"
+                      >
+                        {isRTL ? 'تنزيل' : 'Download'}
+                      </button>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -565,23 +705,25 @@ function LessonView() {
                   {isRTL ? 'تحكم سريع في مكانك داخل الفصل وخطوتك التالية.' : 'A quick view of where you are and what comes next.'}
                 </p>
 
-                <div className="rounded-2xl border border-primary-100 bg-gradient-to-r from-primary-500/8 via-white to-cyan-500/8 p-4 mb-4">
-                  <div className="flex items-center justify-between gap-3 mb-2">
-                    <span className="text-sm font-medium text-gray-700">{isRTL ? 'تقدم الفصل' : 'Chapter Progress'}</span>
-                    <span className="text-lg font-semibold text-primary-500">{chapterProgressPercentage}%</span>
+                {!isFreePreview && (
+                  <div className="rounded-2xl border border-primary-100 bg-gradient-to-r from-primary-500/8 via-white to-cyan-500/8 p-4 mb-4">
+                    <div className="flex items-center justify-between gap-3 mb-2">
+                      <span className="text-sm font-medium text-gray-700">{isRTL ? 'تقدم الفصل' : 'Chapter Progress'}</span>
+                      <span className="text-lg font-semibold text-primary-500">{chapterProgressPercentage}%</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-white border border-gray-200 overflow-hidden mb-3">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-primary-500 to-cyan-500 transition-all duration-500"
+                        style={{ width: `${Math.min(chapterProgressPercentage, 100)}%` }}
+                      />
+                    </div>
+                    <p className="text-sm text-gray-500">
+                      {isRTL
+                        ? `أنجزت ${courseJourney.completedCount} من ${courseJourney.lessons.length || 1} محتوى`
+                        : `You completed ${courseJourney.completedCount} of ${courseJourney.lessons.length || 1} contents`}
+                    </p>
                   </div>
-                  <div className="h-2.5 rounded-full bg-white border border-gray-200 overflow-hidden mb-3">
-                    <div
-                      className="h-full rounded-full bg-gradient-to-r from-primary-500 to-cyan-500 transition-all duration-500"
-                      style={{ width: `${Math.min(chapterProgressPercentage, 100)}%` }}
-                    />
-                  </div>
-                  <p className="text-sm text-gray-500">
-                    {isRTL
-                      ? `أنجزت ${courseJourney.completedCount} من ${courseJourney.lessons.length || 1} محتوى`
-                      : `You completed ${courseJourney.completedCount} of ${courseJourney.lessons.length || 1} contents`}
-                  </p>
-                </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3 mb-4">
                   {courseJourney.previousLesson ? (
@@ -643,6 +785,7 @@ function LessonView() {
                       (state) => getEntityId(state.lesson) === lessonId
                     );
                     const isCurrentLesson = lessonId === id;
+                    const isLockedForViewer = isFreePreview && !courseLesson.isFreePreview;
 
                     return (
                       <Link
@@ -676,14 +819,22 @@ function LessonView() {
                               )}
                             </div>
                             <div className="flex items-center justify-between gap-3 text-xs text-gray-400">
-                              <span>
-                                {lessonEntry?.isQualified
-                                  ? (isRTL ? 'مكتمل' : 'Completed')
-                                  : lessonEntry?.hasStarted
-                                    ? (isRTL ? 'قيد التقدم' : 'In Progress')
-                                    : (isRTL ? 'لم يبدأ بعد' : 'Not started')}
-                              </span>
-                              <span>{lessonEntry?.watchPercentage || 0}%</span>
+                              {isFreePreview ? (
+                                <span>
+                                  {isLockedForViewer
+                                    ? (isRTL ? '🔒 للمشتركين' : '🔒 Subscribers only')
+                                    : (isRTL ? '🎁 مجاني' : '🎁 Free')}
+                                </span>
+                              ) : (
+                                <span>
+                                  {lessonEntry?.isQualified
+                                    ? (isRTL ? 'مكتمل' : 'Completed')
+                                    : lessonEntry?.hasStarted
+                                      ? (isRTL ? 'قيد التقدم' : 'In Progress')
+                                      : (isRTL ? 'لم يبدأ بعد' : 'Not started')}
+                                </span>
+                              )}
+                              {!isFreePreview && <span>{lessonEntry?.watchPercentage || 0}%</span>}
                             </div>
                           </div>
                         </div>

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import Lesson from '../lessons/lesson.model.js';
 import Course from '../courses/course.model.js';
-import { getSubscriptionAccessContext } from '../subscriptions/subscriptions.service.js';
+import { resolveLessonAccess } from '../lessons/lessonAccess.js';
 
 const VIMEO_API_BASE = 'https://api.vimeo.com';
 const VIMEO_VIDEO_DETAILS_CACHE_TTL_MS = 60 * 1000;
@@ -39,19 +39,6 @@ const VIMEO_SECURITY_PRESET = {
       portrait: 'hide',
     },
   },
-};
-
-const ensureStudentSubscriptionAccess = async (course, userId) => {
-  const courseId = course?._id?.toString?.() || course?.toString?.();
-  const subscriptionAccess = await getSubscriptionAccessContext(userId, courseId);
-
-  if (!subscriptionAccess.hasActiveSubscription) {
-    throw new Error('You need an active subscription to access this chapter');
-  }
-
-  if (!subscriptionAccess.hasCourseAccess) {
-    throw new Error('Your current subscription does not include access to this chapter');
-  }
 };
 
 const vimeoFetch = async (path, options = {}) => {
@@ -707,25 +694,13 @@ export const syncAllAssignedLessonVideoSecurity = async () => {
 };
 
 export const getVideoEmbedData = async (lessonId, userId, userRole = null) => {
-  const lesson = await Lesson.findById(lessonId).populate('course');
+  const lesson = await Lesson.findById(lessonId)
+    .populate('course', '_id title instructor enrolledStudents isPublished');
   if (!lesson) throw new Error('Lesson not found');
+
+  await resolveLessonAccess(lesson, userId, userRole);
+
   if (!lesson.vimeoVideoId) throw new Error('No video assigned to this lesson');
-
-  const isAdmin = userRole === 'admin';
-  const isInstructor = lesson.course.instructor.toString() === userId.toString();
-  const isEnrolledInPublishedLesson = lesson.course.isPublished
-    && lesson.isPublished
-    && lesson.course.enrolledStudents.some((studentId) => (
-      studentId.toString() === userId.toString()
-    ));
-
-  if (!isAdmin && !isInstructor && !isEnrolledInPublishedLesson) {
-    throw new Error('You are not enrolled in this course');
-  }
-
-  if (!isAdmin && !isInstructor) {
-    await ensureStudentSubscriptionAccess(lesson.course, userId);
-  }
 
   let videoDetails = null;
   if (getVimeoAccessToken()) {

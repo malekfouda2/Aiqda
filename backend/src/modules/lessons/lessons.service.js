@@ -6,7 +6,12 @@ import {
   buildUntrackedLessonProgress,
   getProgressTrackingContext,
 } from '../analytics/progressTracking.js';
-import { getSubscriptionAccessContext } from '../subscriptions/subscriptions.service.js';
+import {
+  LESSON_ACCESS_MODES,
+  buildLockedLessonError,
+  canManageCourseContent,
+  resolveLessonAccess,
+} from './lessonAccess.js';
 import Quiz from '../quizzes/quiz.model.js';
 import { deleteUploadPathIfExists, ensureUploadPathExists } from '../../utils/uploadPaths.js';
 import { notify } from '../notifications/notify.js';
@@ -25,35 +30,12 @@ const LESSON_CREATABLE_FIELDS = [
 
 const LESSON_UPDATABLE_FIELDS = LESSON_CREATABLE_FIELDS.filter((field) => field !== 'course');
 
-const canManageCourseContent = (course, userId = null, userRole = null) => {
-  if (userRole === 'admin') {
-    return true;
-  }
-
-  if (userRole === 'instructor') {
-    const instructorId = course.instructor?._id?.toString?.() || course.instructor?.toString?.();
-    return instructorId === userId?.toString();
-  }
-
-  return false;
-};
-
 const canAccessCourseLessons = (course, userId = null, userRole = null) => {
   if (course.isPublished) {
     return true;
   }
 
   return canManageCourseContent(course, userId, userRole);
-};
-
-const canAccessLesson = (lesson, userId = null, userRole = null) => {
-  if (canManageCourseContent(lesson.course, userId, userRole)) {
-    return true;
-  }
-
-  return lesson.course.isPublished && lesson.isPublished && lesson.course.enrolledStudents.some(
-    (studentId) => studentId.toString() === userId?.toString()
-  );
 };
 
 const sanitizeLessonUpdates = (updates = {}) => {
@@ -68,18 +50,11 @@ const sanitizeLessonCreate = (updates = {}) => {
   );
 };
 
-const ensureStudentSubscriptionAccess = async (course, userId) => {
-  const courseId = course?._id?.toString?.() || course?.toString?.();
-  const subscriptionAccess = await getSubscriptionAccessContext(userId, courseId);
+const FREE_PREVIEW_UNTRACKED_REASON = 'Free preview views do not generate watch analytics.';
 
-  if (!subscriptionAccess.hasActiveSubscription) {
-    throw new Error('You need an active subscription to access this chapter');
-  }
-
-  if (!subscriptionAccess.hasCourseAccess) {
-    throw new Error('Your current subscription does not include access to this chapter');
-  }
-};
+const populateLessonForAccess = (query) => (
+  query.populate('course', '_id title instructor enrolledStudents isPublished')
+);
 
 export const createLesson = async (lessonData, userId = null, userRole = null) => {
   const sanitizedLessonData = sanitizeLessonCreate(lessonData);
@@ -122,34 +97,34 @@ export const getLessonsByCourse = async (courseId, userId = null, userRole = nul
     lessonQuery.isPublished = true;
   }
 
-  return Lesson.find(lessonQuery).sort({ order: 1 });
+  const lessons = await Lesson.find(lessonQuery).sort({ order: 1 });
+  const freePreviewLessonId = lessons.find((lesson) => lesson.isPublished)?._id.toString() || null;
+
+  return lessons.map((lesson) => ({
+    ...lesson.toObject(),
+    isFreePreview: lesson._id.toString() === freePreviewLessonId,
+  }));
 };
 
 export const getLessonById = async (lessonId, userId = null, userRole = null) => {
-  const lesson = await Lesson.findById(lessonId).populate('course', '_id title instructor enrolledStudents isPublished');
+  const lesson = await populateLessonForAccess(Lesson.findById(lessonId));
   if (!lesson) {
     throw new Error('Lesson not found');
   }
 
-  if (!canAccessLesson(lesson, userId, userRole)) {
-    throw new Error('Access denied. Insufficient permissions.');
+  const access = await resolveLessonAccess(lesson, userId, userRole);
+
+  if (access.mode === LESSON_ACCESS_MODES.FREE_PREVIEW) {
+    return { lesson, progress: null, access };
   }
 
-  if (!canManageCourseContent(lesson.course, userId, userRole)) {
-    await ensureStudentSubscriptionAccess(lesson.course, userId);
+  const trackingContext = await getProgressTrackingContext(userId, userRole, lesson.course._id);
+  if (!trackingContext.shouldTrack) {
+    return { lesson, progress: null, access };
   }
 
-  if (userId) {
-    const trackingContext = await getProgressTrackingContext(userId, userRole, lesson.course._id);
-    if (!trackingContext.shouldTrack) {
-      return { lesson, progress: null };
-    }
-
-    const progress = await LessonProgress.findOne({ user: userId, lesson: lessonId });
-    return { lesson, progress };
-  }
-
-  return { lesson };
+  const progress = await LessonProgress.findOne({ user: userId, lesson: lessonId });
+  return { lesson, progress, access };
 };
 
 export const updateLesson = async (lessonId, updates, userId = null, userRole = null) => {
@@ -333,22 +308,26 @@ export const reorderLessons = async (courseId, lessonOrders, userId = null, user
 };
 
 export const updateWatchProgress = async (lessonId, userId, watchPercentage, userRole = null) => {
-  const lesson = await Lesson.findById(lessonId).populate('course');
+  const lesson = await populateLessonForAccess(Lesson.findById(lessonId));
   if (!lesson) {
     throw new Error('Lesson not found');
   }
 
-  if (!canAccessLesson(lesson, userId, userRole)) {
-    throw new Error('Access denied. Insufficient permissions.');
-  }
-
-  if (!canManageCourseContent(lesson.course, userId, userRole)) {
-    await ensureStudentSubscriptionAccess(lesson.course, userId);
-  }
+  const access = await resolveLessonAccess(lesson, userId, userRole);
 
   const normalizedWatchPercentage = Number(watchPercentage);
   if (!Number.isFinite(normalizedWatchPercentage) || normalizedWatchPercentage < 0 || normalizedWatchPercentage > 100) {
     throw new Error('Watch percentage must be a number between 0 and 100');
+  }
+
+  // Free previews never count toward creator watch analytics; only subscribed members do.
+  if (access.mode === LESSON_ACCESS_MODES.FREE_PREVIEW) {
+    return buildUntrackedLessonProgress({
+      userId,
+      lessonId: lesson._id,
+      courseId: lesson.course._id,
+      reason: FREE_PREVIEW_UNTRACKED_REASON,
+    });
   }
 
   const trackingContext = await getProgressTrackingContext(userId, userRole, lesson.course._id);
@@ -391,18 +370,12 @@ export const updateWatchProgress = async (lessonId, userId, watchPercentage, use
 };
 
 export const getSecureVideoToken = async (lessonId, userId, userRole = null) => {
-  const lesson = await Lesson.findById(lessonId).populate('course');
+  const lesson = await populateLessonForAccess(Lesson.findById(lessonId));
   if (!lesson) {
     throw new Error('Lesson not found');
   }
 
-  if (!canAccessLesson(lesson, userId, userRole)) {
-    throw new Error('Access denied. Insufficient permissions.');
-  }
-
-  if (!canManageCourseContent(lesson.course, userId, userRole)) {
-    await ensureStudentSubscriptionAccess(lesson.course, userId);
-  }
+  await resolveLessonAccess(lesson, userId, userRole);
 
   if (!lesson.vimeoVideoId) {
     throw new Error('No video available for this lesson');
@@ -416,17 +389,21 @@ export const getSecureVideoToken = async (lessonId, userId, userRole = null) => 
 };
 
 export const getLessonFileDownload = async (lessonId, userId, userRole = null) => {
-  const lesson = await Lesson.findById(lessonId).populate('course');
+  const lesson = await populateLessonForAccess(Lesson.findById(lessonId));
   if (!lesson) {
     throw new Error('Lesson not found');
   }
 
-  if (!canAccessLesson(lesson, userId, userRole)) {
-    throw new Error('Access denied. Insufficient permissions.');
-  }
+  const access = await resolveLessonAccess(lesson, userId, userRole);
 
-  if (!canManageCourseContent(lesson.course, userId, userRole)) {
-    await ensureStudentSubscriptionAccess(lesson.course, userId);
+  // Supporting files are a subscriber perk, even on the free preview content.
+  if (access.mode === LESSON_ACCESS_MODES.FREE_PREVIEW) {
+    throw buildLockedLessonError(
+      lesson,
+      access.lockReason,
+      access.freePreviewLessonId,
+      'Subscribe to download supporting files'
+    );
   }
 
   if (!lesson.supportingFile) {

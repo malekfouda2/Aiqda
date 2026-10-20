@@ -85,7 +85,12 @@ const PUBLIC_ANALYTICS_EVENT_TYPES = new Set([
   'billing_profile_setup_completed',
   'add_payment_info',
   'purchase',
+  'free_preview_start',
+  'free_preview_complete',
+  'paywall_view',
+  'paywall_cta_click',
 ]);
+const FREE_PREVIEW_SOURCE = 'free_preview';
 const EXCLUDED_PUBLIC_ANALYTICS_ROLES = new Set(['admin', 'applications_admin', 'instructor', 'creator']);
 const EXCLUDED_PUBLIC_ANALYTICS_PATH_PATTERN = /^\/(?:admin|creator)(?:\/|$)/;
 const COUNTRY_NAMES_BY_CODE = {
@@ -1294,11 +1299,15 @@ export const getAdminAnalytics = async ({ days = KPI_WINDOW_DAYS } = {}) => {
   const searchMap = new Map();
   const outboundMap = new Map();
   const downloadMap = new Map();
+  const freePreviewSourcedEventMap = new Map();
 
   for (const entry of analyticsEvents30d) {
     const dayKey = toDayKey(entry.createdAt);
     const dayBucket = trendByDayKey.get(dayKey);
     incrementMapCount(eventCountMap, entry.eventType);
+    if (entry.metadata?.source === FREE_PREVIEW_SOURCE) {
+      incrementMapCount(freePreviewSourcedEventMap, entry.eventType);
+    }
 
     const sessionId = normalizeShortString(entry.sessionId, 120);
     const visitorId = normalizeShortString(entry.visitorId, 120);
@@ -1697,6 +1706,19 @@ export const getAdminAnalytics = async ({ days = KPI_WINDOW_DAYS } = {}) => {
     },
   ];
 
+  const freePreviewStarts = Number(eventCountMap.get('free_preview_start') || 0);
+  const freePreviewFunnelSteps = [
+    { key: 'free_preview_start', label: 'Free Preview Starts', count: freePreviewStarts },
+    { key: 'free_preview_complete', label: 'Free Preview Completions', count: Number(eventCountMap.get('free_preview_complete') || 0) },
+    { key: 'paywall_view', label: 'Paywall Views', count: Number(eventCountMap.get('paywall_view') || 0) },
+    { key: 'paywall_cta_click', label: 'Subscribe Clicks', count: Number(eventCountMap.get('paywall_cta_click') || 0) },
+    { key: 'begin_checkout', label: 'Checkouts From Preview', count: Number(freePreviewSourcedEventMap.get('begin_checkout') || 0) },
+    { key: 'purchase', label: 'Purchases From Preview', count: Number(freePreviewSourcedEventMap.get('purchase') || 0) },
+  ].map((step) => ({
+    ...step,
+    conversionRate: step.key === 'free_preview_start' ? 100 : toPercentage(step.count, freePreviewStarts),
+  }));
+
   return {
     overview: {
       totalCourses,
@@ -1783,6 +1805,9 @@ export const getAdminAnalytics = async ({ days = KPI_WINDOW_DAYS } = {}) => {
       },
       funnel: {
         steps: funnelSteps,
+      },
+      freePreviewFunnel: {
+        steps: freePreviewFunnelSteps,
       },
     },
     recentActivity,

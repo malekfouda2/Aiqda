@@ -64,10 +64,12 @@ test('students only see published lessons they are enrolled in while instructors
     .set(authHeader(enrolledStudent.token));
   assert.equal(draftResponse.status, 403);
 
+  // The first published content is a free preview for any signed-in member.
   const outsiderResponse = await request(suite.app)
     .get(`/api/lessons/${publishedLesson._id}`)
     .set(authHeader(outsiderStudent.token));
-  assert.equal(outsiderResponse.status, 403);
+  assert.equal(outsiderResponse.status, 200);
+  assert.equal(outsiderResponse.body.access.mode, 'free_preview');
 
   const publicListResponse = await request(suite.app)
     .get(`/api/lessons/course/${course._id}`);

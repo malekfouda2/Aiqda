@@ -1,10 +1,5 @@
 import * as lessonsService from './lessons.service.js';
-
-const isForbiddenError = (message = '') => (
-  message === 'Access denied. Insufficient permissions.'
-  || message === 'You need an active subscription to access this chapter'
-  || message === 'Your current subscription does not include access to this chapter'
-);
+import { buildLessonAccessErrorBody, isLessonAccessError } from './lessonAccess.js';
 
 export const createLesson = async (req, res) => {
   try {
@@ -49,8 +44,8 @@ export const getLessonById = async (req, res) => {
     );
     res.json(result);
   } catch (error) {
-    const statusCode = isForbiddenError(error.message) ? 403 : 404;
-    res.status(statusCode).json({ error: error.message });
+    const statusCode = isLessonAccessError(error) ? 403 : 404;
+    res.status(statusCode).json(buildLessonAccessErrorBody(error));
   }
 };
 
@@ -114,8 +109,8 @@ export const updateWatchProgress = async (req, res) => {
     );
     res.json(progress);
   } catch (error) {
-    const statusCode = isForbiddenError(error.message) ? 403 : 400;
-    res.status(statusCode).json({ error: error.message });
+    const statusCode = isLessonAccessError(error) ? 403 : 400;
+    res.status(statusCode).json(buildLessonAccessErrorBody(error));
   }
 };
 
@@ -124,7 +119,7 @@ export const getSecureVideoToken = async (req, res) => {
     const token = await lessonsService.getSecureVideoToken(req.params.id, req.user.id, req.user.role);
     res.json(token);
   } catch (error) {
-    res.status(403).json({ error: error.message });
+    res.status(403).json(buildLessonAccessErrorBody(error));
   }
 };
 
@@ -138,11 +133,11 @@ export const downloadFile = async (req, res) => {
 
     res.download(absolutePath, downloadName);
   } catch (error) {
-    const statusCode = isForbiddenError(error.message)
+    const statusCode = isLessonAccessError(error)
       ? 403
       : error.message === 'Lesson not found'
         ? 404
         : 400;
-    res.status(statusCode).json({ error: error.message });
+    res.status(statusCode).json(buildLessonAccessErrorBody(error));
   }
 };
