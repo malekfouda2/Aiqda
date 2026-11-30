@@ -1,4 +1,5 @@
 import * as coursesService from './courses.service.js';
+import { deleteUploadPathIfExists } from '../../utils/uploadPaths.js';
 
 export const createCourse = async (req, res) => {
   try {
@@ -129,5 +130,35 @@ export const getInstructorCourses = async (req, res) => {
     res.json(courses);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+};
+
+export const uploadCourseThumbnail = async (req, res) => {
+  try {
+    const course = await coursesService.setCourseThumbnail(
+      req.params.id,
+      req.file,
+      req.user.id,
+      req.user.role
+    );
+    res.json(course);
+  } catch (error) {
+    if (req.file?.filename) {
+      await deleteUploadPathIfExists(`course-thumbnails/${req.file.filename}`).catch(() => {});
+    }
+    res.status(400).json({ error: error.message });
+  }
+};
+
+export const removeCourseThumbnail = async (req, res) => {
+  try {
+    const course = await coursesService.removeCourseThumbnail(
+      req.params.id,
+      req.user.id,
+      req.user.role
+    );
+    res.json(course);
+  } catch (error) {
+    res.status(400).json({ error: error.message });
   }
 };

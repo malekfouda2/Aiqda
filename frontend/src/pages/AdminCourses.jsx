@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { analyticsAPI, videoAPI, coursesAPI, lessonsAPI, subscriptionsAPI } from '../services/api';
 import useUIStore from '../store/uiStore';
 import LoadingSpinner from '../components/LoadingSpinner';
+import ChapterThumbnailField from '../components/ChapterThumbnailField';
 import { pageVariants, fadeInUp, staggerContainer, cardVariants, expandVariants } from '../utils/animations';
 
 const DASHBOARD_REFRESH_MS = 15000;
@@ -890,6 +891,13 @@ function AdminCourses() {
                                   <p className="mb-2 text-xs text-gray-400">
                                     {course.category} · Created {new Date(course.createdAt).toLocaleDateString()}
                                   </p>
+                                  <div className="mb-3">
+                                    <ChapterThumbnailField
+                                      course={course}
+                                      compact
+                                      onChange={() => fetchData({ silent: true })}
+                                    />
+                                  </div>
                                   <div className="mb-2 flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                                     <span className="text-xs font-medium text-gray-500">Tiers:</span>
                                     {packages.map((pkg) => {

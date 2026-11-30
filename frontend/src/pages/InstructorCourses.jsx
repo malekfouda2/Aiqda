@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { coursesAPI, lessonsAPI, quizzesAPI, subscriptionsAPI } from '../services/api';
@@ -6,6 +6,8 @@ import useUIStore from '../store/uiStore';
 import useAuthStore from '../store/authStore';
 import LoadingSpinner from '../components/LoadingSpinner';
 import InfoTooltip from '../components/InfoTooltip';
+import ChapterThumbnailField from '../components/ChapterThumbnailField';
+import { buildUploadUrl } from '../utils/uploads';
 import { pageVariants, fadeInUp, staggerContainer, cardVariants, expandVariants } from '../utils/animations';
 import useBodyScrollLock from '../hooks/useBodyScrollLock';
 
@@ -74,6 +76,12 @@ function InstructorCourses() {
     software: [],
   });
   const [softwareInput, setSoftwareInput] = useState('');
+  const [newThumbnailFile, setNewThumbnailFile] = useState(null);
+  const newThumbnailPreview = useMemo(
+    () => (newThumbnailFile ? URL.createObjectURL(newThumbnailFile) : null),
+    [newThumbnailFile]
+  );
+  useEffect(() => () => { if (newThumbnailPreview) URL.revokeObjectURL(newThumbnailPreview); }, [newThumbnailPreview]);
   const [dragCourseIdx, setDragCourseIdx] = useState(null);
   const [dragLesson, setDragLesson] = useState(null);
   const [expandedCourse, setExpandedCourse] = useState(null);
@@ -230,7 +238,15 @@ function InstructorCourses() {
       if (softwareInput.trim() && !payload.software.some((s) => s.toLowerCase() === softwareInput.trim().toLowerCase())) {
         payload.software = [...payload.software, softwareInput.trim()];
       }
-      await coursesAPI.create(payload);
+      const { data: createdCourse } = await coursesAPI.create(payload);
+      if (newThumbnailFile && createdCourse?._id) {
+        try {
+          await coursesAPI.uploadThumbnail(createdCourse._id, newThumbnailFile);
+        } catch (uploadError) {
+          showError(uploadError.response?.data?.error || 'Chapter created, but the thumbnail did not upload. Add it from Edit.');
+        }
+      }
+      setNewThumbnailFile(null);
       showSuccess('Chapter created successfully');
       setCourseForm({
         title: '',
@@ -774,6 +790,43 @@ function InstructorCourses() {
                     placeholder="Type a software name and press Enter"
                   />
                 </div>
+                <div>
+                  <label htmlFor="new-chapter-thumbnail" className="block text-sm font-medium text-gray-600 mb-2 flex items-center gap-2">Thumbnail
+                    <InfoTooltip text="Cover image shown on the chapter card and page. 16:9 works best (e.g. 1280×720). You can change it later from Edit." />
+                  </label>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+                    <div className="aspect-video w-full sm:w-48 shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-gray-50">
+                      {newThumbnailPreview ? (
+                        <img src={newThumbnailPreview} alt="Chapter thumbnail preview" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-xs text-gray-400">No thumbnail</div>
+                      )}
+                    </div>
+                    <div className="space-y-2">
+                      <input
+                        id="new-chapter-thumbnail"
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = '';
+                          if (file && file.size > 5 * 1024 * 1024) {
+                            showError('That image is over 5 MB. Choose a smaller one.');
+                            return;
+                          }
+                          setNewThumbnailFile(file);
+                        }}
+                        className="block text-sm text-gray-600 file:mr-3 file:rounded-lg file:border file:border-gray-200 file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-gray-700 hover:file:bg-gray-50"
+                      />
+                      {newThumbnailFile && (
+                        <button type="button" onClick={() => setNewThumbnailFile(null)} className="text-xs font-medium text-red-500 hover:text-red-600">
+                          Remove image
+                        </button>
+                      )}
+                      <p className="text-xs text-gray-400">Optional · JPG, PNG, or WebP · up to 5 MB</p>
+                    </div>
+                  </div>
+                </div>
                 <button type="submit" className="btn-primary">Create Chapter</button>
               </form>
             </div>
@@ -811,9 +864,17 @@ function InstructorCourses() {
                   >
                     ⠿
                   </span>
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-100">
-                    <span className="text-xl">📚</span>
-                  </div>
+                  {course.thumbnail ? (
+                    <img
+                      src={buildUploadUrl(course.thumbnail)}
+                      alt=""
+                      className="h-12 w-20 shrink-0 rounded-lg border border-gray-200 object-cover"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-100">
+                      <span className="text-xl">📚</span>
+                    </div>
+                  )}
                   <div>
                     <div className="flex items-center gap-3">
                       <span className="rounded bg-gray-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-gray-500">{chapterCode(course)}</span>
@@ -879,6 +940,14 @@ function InstructorCourses() {
                 {editingCourseId === course._id && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
                     <form onSubmit={handleUpdateCourse} onClick={(e) => e.stopPropagation()} className="mt-4 space-y-4 rounded-xl border-2 border-primary-100 bg-white p-5 shadow-sm">
+                      <div>
+                        <span className="block text-sm font-medium text-gray-600 mb-2">Thumbnail</span>
+                        <ChapterThumbnailField
+                          course={course}
+                          warnResetsReview={!isAdmin && (course.isPublished || course.reviewStatus === 'pending_review')}
+                          onChange={(updated) => setCourses((list) => list.map((c) => (c._id === updated._id ? { ...c, thumbnail: updated.thumbnail, isPublished: updated.isPublished, reviewStatus: updated.reviewStatus } : c)))}
+                        />
+                      </div>
                       <div>
                         <label className="block text-sm font-medium text-gray-600 mb-1">Chapter Title <span className="text-red-400">*</span></label>
                         <input

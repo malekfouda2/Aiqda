@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { buildUploadUrl } from '../utils/uploads';
 import { motion } from 'framer-motion';
 import { usersAPI } from '../services/api';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -132,6 +133,14 @@ function CreatorProfile() {
           {chapters.map((chapter) => (
             <motion.div key={chapter._id} variants={cardVariants}>
               <Link to={`/chapters/${chapter._id}`} className="card block hover:shadow-lg transition-shadow h-full">
+                {chapter.thumbnail && (
+                  <img
+                    src={buildUploadUrl(chapter.thumbnail)}
+                    alt={getLocalizedField(chapter, 'title', locale)}
+                    loading="lazy"
+                    className="mb-4 aspect-video w-full rounded-xl object-cover"
+                  />
+                )}
                 <div className="flex items-center gap-3 mb-3">
                   <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-100">
                     <span className="text-lg">📚</span>

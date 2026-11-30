@@ -12,8 +12,9 @@ const lessonsDir = path.join(uploadsDir, 'lessons');
 const teamMembersDir = path.join(uploadsDir, 'team-members');
 const partnersDir = path.join(uploadsDir, 'partners');
 const authenticationDir = path.join(uploadsDir, 'authentication');
+const courseThumbnailsDir = path.join(uploadsDir, 'course-thumbnails');
 
-[uploadsDir, lessonsDir, teamMembersDir, partnersDir, authenticationDir].forEach((dir) => {
+[uploadsDir, lessonsDir, teamMembersDir, partnersDir, authenticationDir, courseThumbnailsDir].forEach((dir) => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -34,6 +35,7 @@ const lessonStorage = createStorage(lessonsDir);
 const teamMemberStorage = createStorage(teamMembersDir);
 const partnerStorage = createStorage(partnersDir);
 const authenticationStorage = createStorage(authenticationDir);
+const courseThumbnailStorage = createStorage(courseThumbnailsDir);
 
 const MAX_SIGNATURE_SAMPLE_BYTES = 256 * 1024;
 
@@ -337,6 +339,16 @@ export const uploadAuthenticationLogo = createValidatedUpload({
   storage: authenticationStorage,
   limits: { fileSize: 5 * 1024 * 1024 },
   allowedKinds: ['jpeg', 'png', 'gif', 'webp', 'svg'],
+  mode: 'single',
+  fields: [{ name: 'image' }],
+});
+
+export const COURSE_THUMBNAIL_MAX_BYTES = 5 * 1024 * 1024;
+
+export const uploadCourseThumbnail = createValidatedUpload({
+  storage: courseThumbnailStorage,
+  limits: { fileSize: COURSE_THUMBNAIL_MAX_BYTES },
+  allowedKinds: ['jpeg', 'png', 'webp'],
   mode: 'single',
   fields: [{ name: 'image' }],
 });

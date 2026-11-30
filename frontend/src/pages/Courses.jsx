@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { coursesAPI, subscriptionsAPI } from '../services/api';
 import LoadingSpinner from '../components/LoadingSpinner';
+import { buildUploadUrl } from '../utils/uploads';
 import { getLocalizedField } from '../i18n/translations';
 import { useLocale } from '../i18n/useLocale';
 
@@ -157,11 +158,20 @@ function Courses() {
               >
                 <Link to={`/chapters/${course._id}`} className="block card-hover h-full group">
                   <div className="aspect-video rounded-xl mb-5 overflow-hidden relative">
-                    <div className="absolute inset-0 bg-gradient-to-br from-primary-900/60 via-brand-teal-dark/40 to-brand-blue-dark/60 flex items-center justify-center group-hover:scale-105 transition-transform duration-500">
-                      <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-sm flex items-center justify-center border border-white/10 group-hover:scale-110 transition-transform duration-300">
-                        <span className="text-3xl">🎓</span>
+                    {course.thumbnail ? (
+                      <img
+                        src={buildUploadUrl(course.thumbnail)}
+                        alt={getLocalizedField(course, 'title', locale)}
+                        loading="lazy"
+                        className="absolute inset-0 h-full w-full object-cover group-hover:scale-105 transition-transform duration-500"
+                      />
+                    ) : (
+                      <div className="absolute inset-0 bg-gradient-to-br from-primary-900/60 via-brand-teal-dark/40 to-brand-blue-dark/60 flex items-center justify-center group-hover:scale-105 transition-transform duration-500">
+                        <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur-sm flex items-center justify-center border border-white/10 group-hover:scale-110 transition-transform duration-300">
+                          <span className="text-3xl">🎓</span>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 mb-3">

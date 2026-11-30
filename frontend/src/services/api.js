@@ -98,6 +98,12 @@ export const coursesAPI = {
   update: (id, data) => api.put(`/courses/${id}`, data),
   submitForReview: (id) => api.post(`/courses/${id}/submit-review`),
   setPublish: (id, isPublished) => api.patch(`/courses/${id}/publish`, { isPublished }),
+  uploadThumbnail: (id, file) => {
+    const formData = new FormData();
+    formData.append('image', file);
+    return api.post(`/courses/${id}/thumbnail`, formData);
+  },
+  removeThumbnail: (id) => api.delete(`/courses/${id}/thumbnail`),
   delete: (id) => api.delete(`/courses/${id}`),
   reorder: (courseOrders) => api.put('/courses/reorder', { courseOrders }),
   enroll: (id) => api.post(`/courses/${id}/enroll`),

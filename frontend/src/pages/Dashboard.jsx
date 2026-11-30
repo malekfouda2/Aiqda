@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { buildUploadUrl } from '../utils/uploads';
 import { motion } from 'framer-motion';
 import { coursesAPI, subscriptionsAPI, analyticsAPI } from '../services/api';
 import useAuthStore from '../store/authStore';
@@ -667,9 +668,18 @@ function Dashboard() {
                             to={`/chapters/${course._id}`}
                             className="flex items-center gap-4 p-4 rounded-xl bg-gray-50 hover:bg-gray-100 border border-gray-200 hover:border-primary-200 transition-all duration-300 group"
                           >
-                            <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-100 group-hover:scale-105 transition-transform duration-300">
-                              <span className="text-2xl">🎓</span>
-                            </div>
+                            {course.thumbnail ? (
+                              <img
+                                src={buildUploadUrl(course.thumbnail)}
+                                alt=""
+                                loading="lazy"
+                                className="h-16 w-24 shrink-0 rounded-xl border border-gray-200 object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <div className="w-16 h-16 rounded-xl bg-gradient-to-br from-primary-50 to-cyan-50 flex items-center justify-center border border-primary-100 group-hover:scale-105 transition-transform duration-300">
+                                <span className="text-2xl">🎓</span>
+                              </div>
+                            )}
                             <div className="flex-1 min-w-0">
                               <h3 className="font-medium text-gray-900 group-hover:text-primary-500 transition-colors truncate">
                                 {getLocalizedField(course, 'title', locale)}

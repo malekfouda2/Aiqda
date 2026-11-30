@@ -147,6 +147,7 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use('/uploads/partners', express.static('uploads/partners', publicUploadsStaticOptions));
 app.use('/uploads/authentication', express.static('uploads/authentication', publicUploadsStaticOptions));
 app.use('/uploads/team-members', express.static('uploads/team-members', publicUploadsStaticOptions));
+app.use('/uploads/course-thumbnails', express.static('uploads/course-thumbnails', publicUploadsStaticOptions));
 
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);

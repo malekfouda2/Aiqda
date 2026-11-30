@@ -1828,6 +1828,7 @@ export const getAdminCoursesByInstructor = async () => {
         _id: course._id,
         title: course.title,
         category: course.category,
+        thumbnail: course.thumbnail || null,
         software: course.software || [],
         order: course.order || 0,
         isPublished: course.isPublished,

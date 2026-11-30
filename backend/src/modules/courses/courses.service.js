@@ -41,10 +41,11 @@ const notifyMembersOfPublishedChapter = async (course) => {
 
 // isPublished/reviewStatus are intentionally excluded: publish state is only ever
 // changed through the dedicated submit-for-review (creator) and publish (admin) flows.
+// thumbnail is excluded too: it is only set via the validated image upload endpoint,
+// so it always points at a file we stored rather than an arbitrary URL.
 const COURSE_UPDATABLE_FIELDS = [
   'title',
   'description',
-  'thumbnail',
   'category',
   'software'
 ];
@@ -496,12 +497,80 @@ export const deleteCourse = async (courseId, userId, userRole) => {
   await CourseProgress.deleteMany({ course: courseId });
   await Lesson.deleteMany({ course: courseId });
   await Promise.all(lessons.map((lesson) => deleteUploadPathIfExists(lesson.supportingFile)));
+  await deleteStoredCourseThumbnail(course.thumbnail);
   await SubscriptionPackage.updateMany(
     { courses: courseId },
     { $pull: { courses: courseId } }
   );
   await Course.findByIdAndDelete(courseId);
   return { message: 'Course deleted successfully' };
+};
+
+const COURSE_THUMBNAIL_URL_PREFIX = '/uploads/course-thumbnails/';
+
+const deleteStoredCourseThumbnail = async (thumbnail) => {
+  if (typeof thumbnail !== 'string' || !thumbnail.startsWith(COURSE_THUMBNAIL_URL_PREFIX)) {
+    return;
+  }
+  try {
+    await deleteUploadPathIfExists(thumbnail);
+  } catch (error) {
+    console.warn('[courses] Failed to remove old thumbnail:', thumbnail, error.message);
+  }
+};
+
+const loadCourseForThumbnailChange = async (courseId, userId, userRole) => {
+  const course = await Course.findById(courseId);
+  if (!course) {
+    throw new Error('Course not found');
+  }
+  if (userRole !== 'admin' && course.instructor.toString() !== userId) {
+    throw new Error('Not authorized to update this course');
+  }
+  return course;
+};
+
+// A creator changing the cover of live or in-review content sends it back to draft,
+// matching the rule for every other creator edit. Admin changes don't reset state.
+const applyCreatorEditReviewReset = (course, userRole) => {
+  if (userRole !== 'admin' && course.reviewStatus !== 'draft') {
+    course.reviewStatus = 'draft';
+    course.isPublished = false;
+  }
+};
+
+export const setCourseThumbnail = async (courseId, file, userId, userRole) => {
+  if (!file?.filename) {
+    throw new Error('Please choose an image to upload');
+  }
+
+  const course = await loadCourseForThumbnailChange(courseId, userId, userRole);
+  const previousThumbnail = course.thumbnail;
+
+  course.thumbnail = `${COURSE_THUMBNAIL_URL_PREFIX}${file.filename}`;
+  applyCreatorEditReviewReset(course, userRole);
+  await course.save();
+  await deleteStoredCourseThumbnail(previousThumbnail);
+
+  const populatedCourse = await course.populate('instructor', 'name email');
+  return attachAssignedPackages(populatedCourse);
+};
+
+export const removeCourseThumbnail = async (courseId, userId, userRole) => {
+  const course = await loadCourseForThumbnailChange(courseId, userId, userRole);
+  const previousThumbnail = course.thumbnail;
+  if (!previousThumbnail) {
+    const populatedCourse = await course.populate('instructor', 'name email');
+    return attachAssignedPackages(populatedCourse);
+  }
+
+  course.thumbnail = null;
+  applyCreatorEditReviewReset(course, userRole);
+  await course.save();
+  await deleteStoredCourseThumbnail(previousThumbnail);
+
+  const populatedCourse = await course.populate('instructor', 'name email');
+  return attachAssignedPackages(populatedCourse);
 };
 
 export const enrollStudent = async (courseId, studentId, userRole = null) => {

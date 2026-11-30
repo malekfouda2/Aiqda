@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
+import { buildUploadUrl } from '../utils/uploads';
 import { motion } from 'framer-motion';
 import { analyticsAPI, coursesAPI, lessonsAPI, subscriptionsAPI } from '../services/api';
 import useAuthStore from '../store/authStore';
@@ -211,6 +212,13 @@ function CourseDetail() {
           <div className="card mb-8">
             <div className="grid gap-8 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.9fr)]">
               <div className="min-w-0">
+                {course.thumbnail && (
+                  <img
+                    src={buildUploadUrl(course.thumbnail)}
+                    alt={getLocalizedField(course, 'title', locale)}
+                    className="mb-6 aspect-video w-full rounded-xl border border-gray-100 object-cover"
+                  />
+                )}
                 <div className="flex items-center gap-3 mb-4">
                   <span className="text-gray-400">{getLocalizedField(course, 'category', locale)}</span>
                 </div>
