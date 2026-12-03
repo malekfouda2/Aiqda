@@ -12,6 +12,8 @@ import ContactMessage from '../contact-messages/contactMessage.model.js';
 import InstructorApplication from '../instructor-applications/instructorApplication.model.js';
 import StudioApplication from '../studio-applications/studioApplication.model.js';
 import ConsultationBooking from '../consultations/consultationBooking.model.js';
+import InstructorEarning from '../finance/instructorEarning.model.js';
+import { fromMinor, FULL_BPS, COMPLETION_THRESHOLD_BPS } from '../finance/finance.money.js';
 
 const roundCurrency = (value) => Math.round(value * 100) / 100;
 const toIdString = (value) => value?.toString();
@@ -150,7 +152,27 @@ const createEmptyCourseMetrics = () => ({
   qualifiedViews: 0,
   quizPassCount: 0,
   estimatedRevenue: 0,
+  // Chapter completion per enrolled member: share of the chapter's published content they completed.
+  memberCount: 0,
+  completionSum: 0,
+  avgCompletionPercentage: 0,
+  membersReachedThreshold: 0,
+  // What the creator actually earned from this chapter (finance records), not an estimate.
+  creatorEarningsMinor: 0,
+  creatorEarnings: 0,
 });
+
+// Earnings that are money for the creator. Same rule as the monthly statements.
+const CREATOR_EARNING_STATUSES = ['eligible', 'approved_for_payout', 'partially_paid', 'paid'];
+
+const averageCompletion = (metricsList) => {
+  const members = metricsList.reduce((sum, metrics) => sum + metrics.memberCount, 0);
+  const completion = metricsList.reduce((sum, metrics) => sum + metrics.completionSum, 0);
+  return members > 0 ? Math.round(completion / members) : 0;
+};
+const sumCreatorEarnings = (metricsList) => fromMinor(
+  metricsList.reduce((sum, metrics) => sum + metrics.creatorEarningsMinor, 0),
+);
 
 const isRecentlyActive = (dateValue, windowMs = LIVE_ACTIVITY_WINDOW_MS) => {
   if (!dateValue) {
@@ -890,15 +912,20 @@ const buildCourseAnalyticsSnapshot = async (courses = []) => {
     };
   }
 
-  const [lessons, lessonProgress, revenueByCourse] = await Promise.all([
+  const [lessons, lessonProgress, revenueByCourse, enrolment, earningRows] = await Promise.all([
     Lesson.find({ course: { $in: courseIds } })
       .select('course title vimeoVideoId order supportingFile supportingFileName minimumWatchPercentage isPublished reviewStatus')
       .sort({ course: 1, order: 1 })
       .lean(),
     LessonProgress.find({ course: { $in: courseIds } })
-      .select('course watchPercentage isQualified quizPassed completedAt')
+      .select('user lesson course watchPercentage isQualified quizPassed completedAt')
       .lean(),
-    getCourseRevenueAllocation(courseIds)
+    getCourseRevenueAllocation(courseIds),
+    Course.find({ _id: { $in: courseIds } }).select('enrolledStudents').lean(),
+    InstructorEarning.aggregate([
+      { $match: { course: { $in: courseIds }, status: { $in: CREATOR_EARNING_STATUSES } } },
+      { $group: { _id: '$course', minor: { $sum: '$eligibleMinor' } } },
+    ]),
   ]);
 
   for (const lesson of lessons) {
@@ -941,6 +968,49 @@ const buildCourseAnalyticsSnapshot = async (courses = []) => {
       ? Math.round(courseMetrics.watchPercentageSum / courseMetrics.progressCount)
       : 0;
     courseMetrics.estimatedRevenue = getCourseRevenue(revenueByCourse, courseId);
+  }
+
+  // Chapter completion: for each enrolled member, completed published content / published content.
+  const enrolledIds = [...new Set(enrolment.flatMap((course) => (course.enrolledStudents || []).map(toIdString)))];
+  const memberIds = new Set(
+    (await User.find({ _id: { $in: enrolledIds }, role: 'student' }).select('_id').lean()).map((user) => toIdString(user._id)),
+  );
+  const publishedByCourse = new Map();
+  for (const lesson of lessons) {
+    if (!lesson.isPublished) continue;
+    const key = toIdString(lesson.course);
+    if (!publishedByCourse.has(key)) publishedByCourse.set(key, new Set());
+    publishedByCourse.get(key).add(toIdString(lesson._id));
+  }
+  const completedByCourseMember = new Map();
+  for (const entry of lessonProgress) {
+    if (!entry.isQualified) continue;
+    const courseKey = toIdString(entry.course);
+    if (!publishedByCourse.get(courseKey)?.has(toIdString(entry.lesson))) continue;
+    const key = `${courseKey}:${toIdString(entry.user)}`;
+    completedByCourseMember.set(key, (completedByCourseMember.get(key) || 0) + 1);
+  }
+  for (const course of enrolment) {
+    const courseKey = toIdString(course._id);
+    const courseMetrics = courseMetricsById.get(courseKey);
+    const published = publishedByCourse.get(courseKey)?.size || 0;
+    if (!courseMetrics) continue;
+    for (const memberId of new Set((course.enrolledStudents || []).map(toIdString))) {
+      if (!memberIds.has(memberId)) continue;
+      const completed = completedByCourseMember.get(`${courseKey}:${memberId}`) || 0;
+      const completionBps = published > 0 ? Math.floor((completed / published) * FULL_BPS) : 0;
+      courseMetrics.memberCount += 1;
+      courseMetrics.completionSum += Math.min(100, (completionBps / FULL_BPS) * 100);
+      if (completionBps >= COMPLETION_THRESHOLD_BPS) courseMetrics.membersReachedThreshold += 1;
+    }
+    courseMetrics.avgCompletionPercentage = averageCompletion([courseMetrics]);
+  }
+
+  for (const row of earningRows) {
+    const courseMetrics = courseMetricsById.get(toIdString(row._id));
+    if (!courseMetrics) continue;
+    courseMetrics.creatorEarningsMinor = row.minor || 0;
+    courseMetrics.creatorEarnings = fromMinor(courseMetrics.creatorEarningsMinor);
   }
 
   return {
@@ -1842,6 +1912,9 @@ export const getAdminCoursesByInstructor = async () => {
         qualifiedViews: courseMetrics.qualifiedViews,
         quizPassCount: courseMetrics.quizPassCount,
         estimatedRevenue: roundCurrency(courseMetrics.estimatedRevenue),
+        avgCompletionPercentage: courseMetrics.avgCompletionPercentage,
+        membersReachedThreshold: courseMetrics.membersReachedThreshold,
+        creatorEarnings: courseMetrics.creatorEarnings,
         lessons: courseMetrics.lessons.map((lesson) => ({
           _id: lesson._id,
           title: lesson.title,
@@ -1869,6 +1942,7 @@ export const getAdminCoursesByInstructor = async () => {
       totalCourses: courses.length,
       totalStudents: countUniqueStudents(courses),
       totalRevenue,
+      totalCreatorEarnings: sumCreatorEarnings(courses.map((course) => getCourseMetrics(courseMetricsById, course._id))),
       courses: courseAnalytics,
     };
   });
@@ -1931,6 +2005,9 @@ export const getAdminInstructorDetail = async (instructorId) => {
       qualifiedViews: courseMetrics.qualifiedViews,
       quizPassCount: courseMetrics.quizPassCount,
       estimatedRevenue: roundCurrency(courseMetrics.estimatedRevenue),
+      avgCompletionPercentage: courseMetrics.avgCompletionPercentage,
+      membersReachedThreshold: courseMetrics.membersReachedThreshold,
+      creatorEarnings: courseMetrics.creatorEarnings,
       lessons: courseMetrics.lessons.map((lesson) => ({
         _id: lesson._id,
         title: lesson.title,
@@ -1970,6 +2047,10 @@ export const getAdminInstructorDetail = async (instructorId) => {
         : 0,
       completedCourses,
       qualifiedViews,
+      avgCompletionPercentage: averageCompletion([...courseMetricsById.values()]),
+      membersReachedThreshold: [...courseMetricsById.values()]
+        .reduce((sum, courseMetrics) => sum + courseMetrics.membersReachedThreshold, 0),
+      totalCreatorEarnings: sumCreatorEarnings([...courseMetricsById.values()]),
       quizPassRate: totalProgressEntries > 0
         ? Math.round((quizPassCount / totalProgressEntries) * 100)
         : 0,
@@ -2030,6 +2111,8 @@ export const getAdminAllInstructors = async () => {
         : 0,
       qualifiedViews,
       totalRevenue,
+      avgCompletionPercentage: averageCompletion(courses.map((course) => getCourseMetrics(courseMetricsById, course._id))),
+      totalCreatorEarnings: sumCreatorEarnings(courses.map((course) => getCourseMetrics(courseMetricsById, course._id))),
     };
   });
 

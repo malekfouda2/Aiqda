@@ -205,7 +205,7 @@ function AdminInstructors() {
     active: instructors.filter(i => i.isActive).length,
     courses: instructors.reduce((a, i) => a + i.totalCourses, 0),
     students: instructors.reduce((a, i) => a + i.totalStudents, 0),
-    revenue: instructors.reduce((a, i) => a + i.totalRevenue, 0),
+    earnings: instructors.reduce((a, i) => a + (i.totalCreatorEarnings || 0), 0),
   };
 
   return (
@@ -219,8 +219,8 @@ function AdminInstructors() {
         <motion.div variants={cardVariants}><StatCard label="Total Creators" value={totals.instructors} sub={`${totals.active} active`} color="primary" /></motion.div>
         <motion.div variants={cardVariants}><StatCard label="Total Chapters" value={totals.courses} color="blue" /></motion.div>
         <motion.div variants={cardVariants}><StatCard label="Total Members" value={totals.students} color="green" /></motion.div>
-        <motion.div variants={cardVariants}><StatCard label="Total Revenue" value={`SAR ${totals.revenue.toLocaleString()}`} color="cyan" /></motion.div>
-        <motion.div variants={cardVariants}><StatCard label="Avg Revenue/Creator" value={`SAR ${totals.instructors > 0 ? Math.round(totals.revenue / totals.instructors).toLocaleString() : 0}`} color="amber" /></motion.div>
+        <motion.div variants={cardVariants}><StatCard label="Creator Earnings" value={`SAR ${totals.earnings.toLocaleString()}`} sub="from finance records" color="cyan" /></motion.div>
+        <motion.div variants={cardVariants}><StatCard label="Avg Earnings/Creator" value={`SAR ${totals.instructors > 0 ? (Math.round((totals.earnings / totals.instructors) * 100) / 100).toLocaleString() : 0}`} color="amber" /></motion.div>
       </motion.div>
 
       <motion.div variants={fadeInUp} className="mb-6">
@@ -278,13 +278,13 @@ function AdminInstructors() {
                       <p className="text-sm font-bold text-gray-900">{instructor.totalStudents}</p>
                       <p className="text-xs text-gray-400">Members</p>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-gray-900">{instructor.avgWatchPercentage}%</p>
-                      <p className="text-xs text-gray-400">Avg Watch</p>
+                    <div title="Average share of each chapter's content that enrolled members completed">
+                      <p className="text-sm font-bold text-gray-900">{instructor.avgCompletionPercentage || 0}%</p>
+                      <p className="text-xs text-gray-400">Avg Completion</p>
                     </div>
-                    <div>
-                      <p className="text-sm font-bold text-gray-900">SAR {instructor.totalRevenue}</p>
-                      <p className="text-xs text-gray-400">Revenue</p>
+                    <div title="What the creator actually earned (finance records)">
+                      <p className="text-sm font-bold text-gray-900">SAR {instructor.totalCreatorEarnings || 0}</p>
+                      <p className="text-xs text-gray-400">Earnings</p>
                     </div>
                   </div>
                   <motion.span
@@ -312,11 +312,11 @@ function AdminInstructors() {
                           <motion.div variants={cardVariants} className="grid grid-cols-2 md:grid-cols-4 gap-3">
                             <StatCard label="Total Chapters" value={detail.summary.totalCourses} sub={`${detail.summary.publishedCourses} published`} color="blue" />
                             <StatCard label="Total Members" value={detail.summary.totalStudents} color="green" />
-                            <StatCard label="Total Revenue" value={`SAR ${detail.summary.totalRevenue.toLocaleString()}`} color="cyan" />
-                            <StatCard label="Avg Watch %" value={`${detail.summary.avgWatchPercentage}%`} color="primary" />
+                            <StatCard label="Creator Earnings" value={`SAR ${(detail.summary.totalCreatorEarnings || 0).toLocaleString()}`} sub="from finance records" color="cyan" />
+                            <StatCard label="Avg Chapter Completion" value={`${detail.summary.avgCompletionPercentage || 0}%`} sub="per enrolled member" color="primary" />
                           </motion.div>
                           <motion.div variants={cardVariants} className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                            <StatCard label="Qualified Views" value={detail.summary.qualifiedViews} color="green" />
+                            <StatCard label="Reached 80%" value={detail.summary.membersReachedThreshold || 0} sub={`member-chapters · ${detail.summary.qualifiedViews} items completed`} color="green" />
                             <StatCard label="Quiz Pass Rate" value={`${detail.summary.quizPassRate}%`} color="amber" />
                             <StatCard label="Completed Chapters" value={detail.summary.completedCourses} sub="by members" color="blue" />
                             <StatCard label="Joined" value={new Date(detail.instructor.joinedAt).toLocaleDateString()} color="gray" />
@@ -504,21 +504,21 @@ function AdminInstructors() {
                                       <p className="text-sm font-bold text-gray-900">{course.enrolledStudents}</p>
                                       <p className="text-xs text-gray-400">Members</p>
                                     </div>
-                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100">
-                                      <p className="text-sm font-bold text-gray-900">{course.avgWatchPercentage}%</p>
-                                      <p className="text-xs text-gray-400">Avg Watch</p>
+                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100" title="Average share of each chapter's content that enrolled members completed">
+                                      <p className="text-sm font-bold text-gray-900">{course.avgCompletionPercentage || 0}%</p>
+                                      <p className="text-xs text-gray-400">Avg Completion</p>
                                     </div>
-                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100">
-                                      <p className="text-sm font-bold text-gray-900">{course.qualifiedViews}</p>
-                                      <p className="text-xs text-gray-400">Qualified</p>
+                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100" title="Members who completed 80% of the chapter (this is what pays the creator)">
+                                      <p className="text-sm font-bold text-gray-900">{course.membersReachedThreshold || 0}/{course.enrolledStudents}</p>
+                                      <p className="text-xs text-gray-400">Reached 80%</p>
                                     </div>
                                     <div className="text-center bg-white rounded-lg p-2 border border-gray-100">
                                       <p className="text-sm font-bold text-gray-900">{course.videosAssigned}/{course.lessonsCount}</p>
                                       <p className="text-xs text-gray-400">Videos</p>
                                     </div>
-                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100">
-                                      <p className="text-sm font-bold text-gray-900">SAR {course.estimatedRevenue}</p>
-                                      <p className="text-xs text-gray-400">Revenue</p>
+                                    <div className="text-center bg-white rounded-lg p-2 border border-gray-100" title="What the creator actually earned (finance records)">
+                                      <p className="text-sm font-bold text-gray-900">SAR {course.creatorEarnings || 0}</p>
+                                      <p className="text-xs text-gray-400">Creator Earnings</p>
                                     </div>
                                   </div>
 

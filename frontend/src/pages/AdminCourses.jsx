@@ -756,7 +756,7 @@ function AdminCourses() {
 
   const totalCourses = data.reduce((acc, item) => acc + item.totalCourses, 0);
   const totalStudents = data.reduce((acc, item) => acc + item.totalStudents, 0);
-  const totalRevenue = data.reduce((acc, item) => acc + item.totalRevenue, 0);
+  const totalEarnings = data.reduce((acc, item) => acc + (item.totalCreatorEarnings || 0), 0);
 
   return (
     <motion.div variants={pageVariants} initial="hidden" animate="visible">
@@ -774,7 +774,7 @@ function AdminCourses() {
         <motion.div variants={cardVariants}><StatCard label="Total Creators" value={data.length} color="primary" /></motion.div>
         <motion.div variants={cardVariants}><StatCard label="Total Chapters" value={totalCourses} color="blue" /></motion.div>
         <motion.div variants={cardVariants}><StatCard label="Total Members" value={totalStudents} color="green" /></motion.div>
-        <motion.div variants={cardVariants}><StatCard label="Est. Revenue" value={`SAR ${totalRevenue.toLocaleString()}`} color="cyan" /></motion.div>
+        <motion.div variants={cardVariants}><StatCard label="Creator Earnings" value={`SAR ${totalEarnings.toLocaleString()}`} sub="from finance records" color="cyan" /></motion.div>
       </motion.div>
 
       <motion.div variants={fadeInUp} className="mb-6">
@@ -814,7 +814,7 @@ function AdminCourses() {
                     <span className="text-gray-300">|</span>
                     <span>{item.totalStudents} member{item.totalStudents !== 1 ? 's' : ''}</span>
                     <span className="text-gray-300">|</span>
-                    <span>SAR {item.totalRevenue.toLocaleString()}</span>
+                    <span>SAR {(item.totalCreatorEarnings || 0).toLocaleString()} earned</span>
                   </div>
                   <motion.span
                     animate={{ rotate: expandedInstructor === item.instructor._id ? 180 : 0 }}
@@ -839,7 +839,7 @@ function AdminCourses() {
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
                         <StatCard label="Chapters" value={item.totalCourses} color="blue" />
                         <StatCard label="Members" value={item.totalStudents} color="green" />
-                        <StatCard label="Revenue" value={`SAR ${item.totalRevenue.toLocaleString()}`} color="cyan" />
+                        <StatCard label="Creator Earnings" value={`SAR ${(item.totalCreatorEarnings || 0).toLocaleString()}`} color="cyan" />
                         <StatCard label="Joined" value={new Date(item.instructor.joinedAt).toLocaleDateString()} color="gray" />
                       </div>
 
@@ -941,17 +941,17 @@ function AdminCourses() {
                                       <p className="text-sm font-bold text-gray-900">{course.enrolledStudents}</p>
                                       <p className="text-xs text-gray-400">Members</p>
                                     </div>
-                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center">
-                                      <p className="text-sm font-bold text-gray-900">{course.avgWatchPercentage}%</p>
-                                      <p className="text-xs text-gray-400">Avg Watch</p>
+                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center" title="Average share of each chapter's content that enrolled members completed">
+                                      <p className="text-sm font-bold text-gray-900">{course.avgCompletionPercentage || 0}%</p>
+                                      <p className="text-xs text-gray-400">Avg Completion</p>
                                     </div>
-                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center">
-                                      <p className="text-sm font-bold text-gray-900">{course.qualifiedViews}</p>
-                                      <p className="text-xs text-gray-400">Qualified</p>
+                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center" title="Members who completed 80% of the chapter (this is what pays the creator)">
+                                      <p className="text-sm font-bold text-gray-900">{course.membersReachedThreshold || 0}/{course.enrolledStudents}</p>
+                                      <p className="text-xs text-gray-400">Reached 80%</p>
                                     </div>
-                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center">
-                                      <p className="text-sm font-bold text-gray-900">SAR {course.estimatedRevenue}</p>
-                                      <p className="text-xs text-gray-400">Revenue</p>
+                                    <div className="rounded-lg border border-gray-100 bg-white p-2 text-center" title="What the creator actually earned (finance records)">
+                                      <p className="text-sm font-bold text-gray-900">SAR {course.creatorEarnings || 0}</p>
+                                      <p className="text-xs text-gray-400">Creator Earnings</p>
                                     </div>
                                   </div>
                                 </div>

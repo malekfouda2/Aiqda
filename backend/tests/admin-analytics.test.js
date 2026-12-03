@@ -4,6 +4,8 @@ import request from 'supertest';
 
 import AnalyticsEvent from '../src/modules/analytics/analyticsEvent.model.js';
 import Payment from '../src/modules/payments/payment.model.js';
+import mongoose from 'mongoose';
+import InstructorEarning from '../src/modules/finance/instructorEarning.model.js';
 import {
   authHeader,
   createCourse,
@@ -118,6 +120,19 @@ test('admin courses by instructor returns batched course analytics and revenue d
     paymentReference: 'PAY-ADMIN-COURSES-001'
   });
 
+  // One real earning on chapter two, one cancelled earning on chapter one that must not count.
+  const earningBase = {
+    instructor: instructorA.user._id, eligibilityAt: new Date(), chapterEntitlement: new mongoose.Types.ObjectId(),
+  };
+  await InstructorEarning.create({
+    ...earningBase, user: studentThree.user._id, course: courseA2._id,
+    financeTransaction: new mongoose.Types.ObjectId(), status: 'eligible', eligibleMinor: 9000,
+  });
+  await InstructorEarning.create({
+    ...earningBase, user: studentOne.user._id, course: courseA1._id,
+    financeTransaction: new mongoose.Types.ObjectId(), status: 'voided', eligibleMinor: 5000,
+  });
+
   const response = await request(suite.app)
     .get('/api/analytics/admin/courses-by-instructor')
     .set(authHeader(admin.token));
@@ -164,6 +179,17 @@ test('admin courses by instructor returns batched course analytics and revenue d
   assert.equal(alphaCourseTwo.qualifiedViews, 1);
   assert.equal(alphaCourseTwo.quizPassCount, 1);
   assert.equal(alphaCourseTwo.estimatedRevenue, 300);
+
+  // Chapter completion is per enrolled member over the chapter's published content, not the
+  // average watch of the items someone happened to open.
+  assert.equal(alphaCourseOne.avgCompletionPercentage, 25); // 1/2 and 0/2
+  assert.equal(alphaCourseOne.membersReachedThreshold, 0);
+  assert.equal(alphaCourseTwo.avgCompletionPercentage, 50); // 0/1 and 1/1
+  assert.equal(alphaCourseTwo.membersReachedThreshold, 1);
+  // Creator earnings come from finance records; cancelled earnings do not count.
+  assert.equal(alphaCourseOne.creatorEarnings, 0);
+  assert.equal(alphaCourseTwo.creatorEarnings, 90);
+  assert.equal(alphaRow.totalCreatorEarnings, 90);
 });
 
 test('admin instructor detail returns summary, lesson metadata, and monthly enrollments', async () => {
