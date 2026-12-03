@@ -5,6 +5,7 @@ import { LessonProgress } from '../analytics/progress.model.js';
 import {
   buildUntrackedLessonProgress,
   getProgressTrackingContext,
+  refreshCourseProgress,
 } from '../analytics/progressTracking.js';
 import {
   LESSON_ACCESS_MODES,
@@ -353,7 +354,9 @@ export const updateWatchProgress = async (lessonId, userId, watchPercentage, use
   progress.watchPercentage = Math.max(progress.watchPercentage, normalizedWatchPercentage);
   progress.lastWatchedAt = new Date();
 
-  if (progress.watchPercentage >= lesson.minimumWatchPercentage && progress.quizPassed) {
+  // Watching the required share completes the content. A quiz is optional and never blocks it.
+  const justQualified = !progress.isQualified && progress.watchPercentage >= lesson.minimumWatchPercentage;
+  if (justQualified) {
     progress.isQualified = true;
     if (!progress.completedAt) {
       progress.completedAt = new Date();
@@ -362,6 +365,9 @@ export const updateWatchProgress = async (lessonId, userId, watchPercentage, use
 
   await progress.save();
 
+  if (justQualified) {
+    await refreshCourseProgress(userId, lesson.course._id);
+  }
   if (progress.isQualified) {
     await onCourseProgressChanged(userId, lesson.course._id);
   }

@@ -13,6 +13,9 @@ import { handlePaymentReversal } from '../src/modules/finance/recovery.service.j
 import { syncMemberShares } from '../src/modules/finance/shares.service.js';
 import { bulkUpdateEarnings } from '../src/modules/finance/payout.service.js';
 import { removeLegacyPendingEarnings } from '../src/startup/removeLegacyPendingEarnings.js';
+import { backfillWatchCompletion } from '../src/startup/watchCompletionBackfill.js';
+import { updateWatchProgress } from '../src/modules/lessons/lessons.service.js';
+import { LessonProgress } from '../src/modules/analytics/progress.model.js';
 import InstructorEarning from '../src/modules/finance/instructorEarning.model.js';
 import ChapterEntitlement from '../src/modules/finance/chapterEntitlement.model.js';
 import FinanceTransaction from '../src/modules/finance/financeTransaction.model.js';
@@ -357,4 +360,57 @@ test('enrolling in another chapter through the app re-splits the month immediate
   assert.equal((await queryEarnings({}))[0].eligible, 150);
   await InstructorEarning.updateMany({}, { $set: { eligibleMinor: 99999 } });
   assert.equal((await getOverview()).eligibleInstructorLiability, 150);
+});
+
+test('watching the required share completes content without any quiz and credits the creator', async () => {
+  const scenario = await setupScenario();
+  const { learner, courses } = scenario;
+  await pay(scenario, { amount: 499 });
+  await enroll(learner, courses[0]);
+
+  for (let i = 0; i < 7; i += 1) {
+    await updateWatchProgress(courses[0].lessonDocs[i]._id, learner.user._id, 100, 'student');
+  }
+  assert.equal(await InstructorEarning.countDocuments({}), 0);
+  const progress = await updateWatchProgress(courses[0].lessonDocs[7]._id, learner.user._id, 85, 'student');
+
+  assert.equal(progress.isQualified, true);
+  assert.equal(progress.quizPassed, false);
+  const earning = await earningFor(learner, courses[0]);
+  assert.equal(earning.status, 'eligible');
+  assert.equal(earning.eligibleMinor, 14970);
+});
+
+test('backfill completes content watched before the quiz stopped being required and credits the win at that date', async () => {
+  const scenario = await setupScenario();
+  const { learner, courses } = scenario;
+  const paidAt = new Date(lastMonth().getTime() - 5 * DAY);
+  await pay(scenario, { amount: 499, paidAt });
+  await enroll(learner, courses[0], new Date(paidAt));
+
+  // Stored the old way: watched fully but never completed because no quiz was passed.
+  const base = lastMonth().getTime();
+  for (let i = 0; i < 8; i += 1) {
+    await createLessonProgress({
+      user: learner.user._id, lesson: courses[0].lessonDocs[i]._id, course: courses[0]._id,
+      watchPercentage: 100, isQualified: false, quizPassed: false, lastWatchedAt: new Date(base + i * 3600 * 1000),
+    });
+  }
+  // Watched too little: stays incomplete.
+  await createLessonProgress({
+    user: learner.user._id, lesson: courses[0].lessonDocs[8]._id, course: courses[0]._id,
+    watchPercentage: 40, isQualified: false, lastWatchedAt: new Date(base),
+  });
+
+  const result = await backfillWatchCompletion();
+  assert.deepEqual(result, { completedContent: 8, creditedWins: 1 });
+  assert.equal(await LessonProgress.countDocuments({ isQualified: true }), 8);
+
+  const earning = await earningFor(learner, courses[0]);
+  assert.equal(earning.eligibleMinor, 14970);
+  assert.equal(earning.eligibilityAt.getTime(), base + 7 * 3600 * 1000);
+
+  // Idempotent.
+  assert.deepEqual(await backfillWatchCompletion(), { completedContent: 0, creditedWins: 0 });
+  assert.equal(await InstructorEarning.countDocuments({}), 1);
 });

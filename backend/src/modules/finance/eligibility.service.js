@@ -13,7 +13,8 @@ import {
 // A creator wins at most once per member per chapter: renewals and rewatching never pay again.
 // (A win cancelled by a refund or chargeback no longer counts, so a later payment can fund a new one.)
 // Idempotent: repeated completion events never create a second earning.
-export const evaluateEligibilityForUserCourse = async (userId, courseId) => {
+// `completedAt` dates a win that happened in the past (backfill); live events use now.
+export const evaluateEligibilityForUserCourse = async (userId, courseId, { completedAt = null } = {}) => {
   const alreadyWon = await InstructorEarning.exists({
     user: userId, course: courseId, status: { $in: WIN_STATUSES },
   });
@@ -43,7 +44,7 @@ export const evaluateEligibilityForUserCourse = async (userId, courseId) => {
     return { evaluated: 1, flipped: 0, completionBps };
   }
 
-  const wonAt = new Date();
+  const wonAt = completedAt ? new Date(completedAt) : new Date();
   // No payment behind the member's access (e.g. a complimentary subscription) means no money to share.
   const transaction = await findFundingTransaction(userId, wonAt);
   if (!transaction) {

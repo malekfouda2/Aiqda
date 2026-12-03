@@ -7,6 +7,7 @@ import { backfillContentReviewState } from './startup/contentReviewStateBackfill
 import { backfillCourseOrder } from './startup/courseOrderBackfill.js';
 import { removeLegacyCourseLevels } from './startup/removeLegacyCourseLevels.js';
 import { removeLegacyPendingEarnings } from './startup/removeLegacyPendingEarnings.js';
+import { backfillWatchCompletion } from './startup/watchCompletionBackfill.js';
 import { syncSubscriptionPackageRoadmap } from './startup/subscriptionPackageRoadmapMigration.js';
 import { startSubscriptionRenewalWorker } from './startup/subscriptionRenewalWorker.js';
 import { validateRuntimeConfig } from './startup/validateRuntimeConfig.js';
@@ -56,6 +57,10 @@ mongoose.connect(MONGODB_URI)
     const legacyEarningsResult = await removeLegacyPendingEarnings();
     if (legacyEarningsResult.removedEarnings > 0) {
       console.log(`Removed ${legacyEarningsResult.removedEarnings} legacy pending creator earnings.`);
+    }
+    const watchCompletionResult = await backfillWatchCompletion();
+    if (watchCompletionResult.completedContent > 0 || watchCompletionResult.creditedWins > 0) {
+      console.log(`Watch completion backfill: ${watchCompletionResult.completedContent} content completed, ${watchCompletionResult.creditedWins} creator wins credited.`);
     }
     const renewalWorker = startSubscriptionRenewalWorker();
     if (renewalWorker.started) {

@@ -1,9 +1,10 @@
 import Quiz from './quiz.model.js';
 import Lesson from '../lessons/lesson.model.js';
-import { LessonProgress, CourseProgress } from '../analytics/progress.model.js';
+import { LessonProgress } from '../analytics/progress.model.js';
 import {
   buildUntrackedLessonProgress,
   getProgressTrackingContext,
+  refreshCourseProgress,
 } from '../analytics/progressTracking.js';
 import { getSubscriptionAccessContext } from '../subscriptions/subscriptions.service.js';
 import { onCourseProgressChanged } from '../finance/financeHooks.js';
@@ -278,29 +279,7 @@ export const submitQuiz = async (lessonId, userId, answers, userRole = null) => 
       await progress.save();
 
       const courseId = lesson.course._id;
-      const courseProgress = await CourseProgress.findOne({ user: userId, course: courseId });
-      if (courseProgress) {
-        const qualifiedLessons = await LessonProgress.countDocuments({
-          user: userId,
-          course: courseId,
-          isQualified: true
-        });
-
-        courseProgress.completedLessons = qualifiedLessons;
-        courseProgress.progressPercentage = courseProgress.totalLessons > 0
-          ? (qualifiedLessons / courseProgress.totalLessons) * 100
-          : 0;
-
-        if (courseProgress.totalLessons > 0 && qualifiedLessons >= courseProgress.totalLessons) {
-          courseProgress.isCompleted = true;
-          courseProgress.completedAt = new Date();
-        } else {
-          courseProgress.isCompleted = false;
-          courseProgress.completedAt = null;
-        }
-
-        await courseProgress.save();
-      }
+      await refreshCourseProgress(userId, courseId);
 
       await onCourseProgressChanged(userId, courseId);
     }

@@ -1,4 +1,5 @@
 import { getSubscriptionAccessContext } from '../subscriptions/subscriptions.service.js';
+import { LessonProgress, CourseProgress } from './progress.model.js';
 
 const TRACKABLE_MEMBER_ROLE = 'student';
 
@@ -58,3 +59,28 @@ export const buildUntrackedLessonProgress = ({
   trackingDisabled: true,
   trackingDisabledReason: reason,
 });
+
+// Recount a member's completed content in one chapter and store it on their chapter progress.
+export const refreshCourseProgress = async (userId, courseId) => {
+  const courseProgress = await CourseProgress.findOne({ user: userId, course: courseId });
+  if (!courseProgress) return null;
+
+  const qualifiedLessons = await LessonProgress.countDocuments({
+    user: userId,
+    course: courseId,
+    isQualified: true,
+  });
+  courseProgress.completedLessons = qualifiedLessons;
+  courseProgress.progressPercentage = courseProgress.totalLessons > 0
+    ? (qualifiedLessons / courseProgress.totalLessons) * 100
+    : 0;
+  if (courseProgress.totalLessons > 0 && qualifiedLessons >= courseProgress.totalLessons) {
+    courseProgress.isCompleted = true;
+    courseProgress.completedAt = courseProgress.completedAt || new Date();
+  } else {
+    courseProgress.isCompleted = false;
+    courseProgress.completedAt = null;
+  }
+  await courseProgress.save();
+  return courseProgress;
+};
