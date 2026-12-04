@@ -1207,6 +1207,8 @@ export const getInstructorAnalytics = async (instructorId) => {
       videosPending: courseMetrics.videosPending,
       avgWatchPercentage: courseMetrics.avgWatchPercentage,
       qualifiedViews: courseMetrics.qualifiedViews,
+      avgCompletionPercentage: courseMetrics.avgCompletionPercentage,
+      membersReachedThreshold: courseMetrics.membersReachedThreshold,
       quizPassRate: courseMetrics.progressCount > 0
         ? Math.round((courseMetrics.quizPassCount / courseMetrics.progressCount) * 100)
         : 0,
@@ -1238,6 +1240,8 @@ export const getInstructorAnalytics = async (instructorId) => {
     totalLessons,
     totalStudents: countUniqueStudents(courses),
     totalQualifiedViews,
+    avgCompletionPercentage: averageCompletion([...courseMetricsById.values()]),
+    membersReachedThreshold: courseStats.reduce((sum, course) => sum + course.membersReachedThreshold, 0),
     avgWatchPercentage: totalProgressEntries > 0
       ? Math.round(totalWatchPercentage / totalProgressEntries)
       : 0,

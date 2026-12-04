@@ -311,7 +311,7 @@ function WatchQualityChart({ title, description, items, emptyText, formatNumber,
 
       <div className="mt-6 space-y-4">
         {items.map((item) => {
-          const watchPercentage = clampPercentage(item.avgWatchPercentage);
+          const watchPercentage = clampPercentage(item.avgCompletionPercentage || 0);
           const videoCoverage = item.lessonsCount > 0
             ? clampPercentage((item.videosAssigned / item.lessonsCount) * 100)
             : 0;
@@ -326,14 +326,14 @@ function WatchQualityChart({ title, description, items, emptyText, formatNumber,
                   </p>
                 </div>
                 <div className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-600 shadow-sm">
-                  {formatNumber(item.qualifiedViews)} {isRTL ? 'مؤهل' : 'qualified'}
+                  {formatNumber(item.membersReachedThreshold || 0)}/{formatNumber(item.enrolledCount)} {isRTL ? 'وصلوا 80%' : 'reached 80%'}
                 </div>
               </div>
 
               <div className="space-y-3">
                 <div>
                   <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
-                    <span>{isRTL ? 'جودة المشاهدة' : 'Watch quality'}</span>
+                    <span>{isRTL ? 'إكمال الفصل' : 'Chapter completion'}</span>
                     <span className="font-semibold text-slate-700">{watchPercentage}%</span>
                   </div>
                   <div className="h-2.5 overflow-hidden rounded-full bg-white">
@@ -396,7 +396,7 @@ function ChapterIntelligence({ items, formatNumber, isRTL }) {
 
       <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="mt-8 grid gap-5 xl:grid-cols-2">
         {items.map((item) => {
-          const watchPercentage = clampPercentage(item.avgWatchPercentage);
+          const watchPercentage = clampPercentage(item.avgCompletionPercentage || 0);
           const videoCoverage = item.lessonsCount > 0
             ? clampPercentage((item.videosAssigned / item.lessonsCount) * 100)
             : 0;
@@ -433,12 +433,12 @@ function ChapterIntelligence({ items, formatNumber, isRTL }) {
 
                 <div className="mt-5 grid grid-cols-3 gap-3">
                   <div className="rounded-2xl bg-slate-50 p-3">
-                    <p className="text-xs text-slate-400">{isRTL ? 'المشاهدات المؤهلة' : 'Qualified Views'}</p>
-                    <p className="mt-2 text-lg font-semibold text-slate-900">{formatNumber(item.qualifiedViews)}</p>
+                    <p className="text-xs text-slate-400">{isRTL ? 'وصلوا إلى 80%' : 'Reached 80%'}</p>
+                    <p className="mt-2 text-lg font-semibold text-slate-900">{formatNumber(item.membersReachedThreshold || 0)}/{formatNumber(item.enrolledCount)}</p>
                   </div>
                   <div className="rounded-2xl bg-slate-50 p-3">
-                    <p className="text-xs text-slate-400">{isRTL ? 'متوسط المشاهدة' : 'Avg Watch'}</p>
-                    <p className="mt-2 text-lg font-semibold text-slate-900">{formatNumber(item.avgWatchPercentage)}%</p>
+                    <p className="text-xs text-slate-400">{isRTL ? 'متوسط الإكمال' : 'Avg Completion'}</p>
+                    <p className="mt-2 text-lg font-semibold text-slate-900">{formatNumber(item.avgCompletionPercentage || 0)}%</p>
                   </div>
                   <div className="rounded-2xl bg-slate-50 p-3">
                     <p className="text-xs text-slate-400">{isRTL ? 'نجاح الاختبارات' : 'Quiz Pass'}</p>
@@ -449,7 +449,7 @@ function ChapterIntelligence({ items, formatNumber, isRTL }) {
                 <div className="mt-5 space-y-3">
                   <div>
                     <div className="mb-1 flex items-center justify-between text-xs text-slate-500">
-                      <span>{isRTL ? 'جودة المشاهدة' : 'Watch quality'}</span>
+                      <span>{isRTL ? 'إكمال الفصل' : 'Chapter completion'}</span>
                       <span className="font-semibold text-slate-700">{watchPercentage}%</span>
                     </div>
                     <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
@@ -602,8 +602,8 @@ function InstructorDashboard() {
   const watchLeaders = useMemo(() => (
     [...(analytics?.courseStats || [])]
       .sort((a, b) => {
-        if (b.avgWatchPercentage !== a.avgWatchPercentage) {
-          return b.avgWatchPercentage - a.avgWatchPercentage;
+        if ((b.avgCompletionPercentage || 0) !== (a.avgCompletionPercentage || 0)) {
+          return (b.avgCompletionPercentage || 0) - (a.avgCompletionPercentage || 0);
         }
 
         return b.enrolledCount - a.enrolledCount;
@@ -660,10 +660,12 @@ function InstructorDashboard() {
 
     return [
       {
-        label: isRTL ? 'متوسط المشاهدة' : 'Average Watch',
-        value: `${formatNumber(analytics?.avgWatchPercentage || 0)}%`,
-        sublabel: isRTL ? 'متوسط حي عبر تقدم الأعضاء' : 'Live average across member progress',
-        percentage: analytics?.avgWatchPercentage || 0,
+        label: isRTL ? 'متوسط إكمال الفصول' : 'Avg Chapter Completion',
+        value: `${formatNumber(analytics?.avgCompletionPercentage || 0)}%`,
+        sublabel: isRTL
+          ? `${formatNumber(analytics?.membersReachedThreshold || 0)} عضو وصلوا إلى 80% من فصل`
+          : `${formatNumber(analytics?.membersReachedThreshold || 0)} member-chapters reached 80%`,
+        percentage: analytics?.avgCompletionPercentage || 0,
         colorClasses: { ring: '#06b6d4', text: 'text-cyan-600' },
       },
       {
@@ -798,8 +800,8 @@ function InstructorDashboard() {
       <motion.div variants={staggerContainer} initial="hidden" animate="visible">
         <motion.div variants={cardVariants}>
           <WatchQualityChart
-            title={isRTL ? 'جودة المتابعة لكل فصل' : 'Watch Quality by Chapter'}
-            description={isRTL ? 'مزيج من متوسط المشاهدة، نجاح الاختبارات، وجاهزية الفيديو.' : 'A sharper view of watch depth, quiz success, and video readiness chapter by chapter.'}
+            title={isRTL ? 'إكمال الفصول' : 'Chapter Completion'}
+            description={isRTL ? 'كم أكمل كل عضو من محتوى الفصل. يُحتسب الفصل لك عند وصول العضو إلى 80% منه.' : 'How much of each chapter its members have completed. A chapter counts for you once a member completes 80% of it.'}
             items={watchLeaders}
             emptyText={isRTL ? 'أضف محتوى ومشاهدات أكثر حتى تظهر مؤشرات الجودة هنا.' : 'Add more lesson activity to start seeing chapter watch quality insights here.'}
             formatNumber={formatNumber}

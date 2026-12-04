@@ -144,6 +144,12 @@ test('instructor analytics never exposes a live revenue estimate', async () => {
   assert.equal(analyticsResponse.body.courseStats[0].videosAssigned, 0);
   assert.equal(analyticsResponse.body.courseStats[0].videosPending, 0);
   assert.equal(analyticsResponse.body.courseStats[0].quizPassRate, 0);
+  assert.equal(analyticsResponse.body.avgCompletionPercentage, 0);
+  assert.equal(analyticsResponse.body.membersReachedThreshold, 0);
+  assert.equal(analyticsResponse.body.courseStats[0].avgCompletionPercentage, 0);
+  assert.equal(analyticsResponse.body.courseStats[0].membersReachedThreshold, 0);
+  // Creator earnings live only on finalized statements.
+  assert.equal(analyticsResponse.body.courseStats[0].creatorEarnings, undefined);
 });
 
 test('approved instructor applications require invite acceptance before login works', async () => {
