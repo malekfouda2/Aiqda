@@ -145,35 +145,37 @@ test('the win is funded by the latest payment at the moment the member reaches 8
   assert.equal(await InstructorEarning.countDocuments({}), 1);
 });
 
-test('the pool is split equally over the chapters the member is enrolled in', async () => {
+test('the pool is split equally over the chapters the member completed, never over chapters only enrolled', async () => {
   const scenario = await setupScenario({ courseCount: 5 });
   const { learner, courses } = scenario;
   await pay(scenario, { amount: 1000 }); // pool 300.00
   await enroll(learner, courses[0]);
   await enroll(learner, courses[1]);
+  await enroll(learner, courses[2]);
 
-  // Enrolled in 2 of the tier's 5 chapters, finishes one: 150, not 60 and not 300.
+  // Enrolled in 3 chapters, completes one: that creator gets the whole pool.
   await complete(learner, courses[0], 8);
-  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 15000);
-  assert.equal(await InstructorEarning.countDocuments({}), 1);
+  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 30000);
+  assert.equal((await earningFor(learner, courses[0])).enrolledChaptersSnapshot, 1);
 
-  // Finishes the second: each creator has 150, the whole pool is used.
+  // Enrolling in yet another chapter changes nothing.
+  await enroll(learner, courses[3]);
+  await syncMemberShares(learner.user._id);
+  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 30000);
+
+  // Completes a second chapter in the same month: the pool is re-split, 150 each.
   await complete(learner, courses[1], 10);
   assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 15000);
   assert.equal((await earningFor(learner, courses[1])).eligibleMinor, 15000);
 
-  // Enrols in a third chapter before the month ends: the split becomes 100 each.
-  await enroll(learner, courses[2]);
-  await syncMemberShares(learner.user._id);
-  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 10000);
-  assert.equal((await earningFor(learner, courses[1])).eligibleMinor, 10000);
+  // And a third: 100 each, the whole pool is used.
   await complete(learner, courses[2], 8);
   const all = await InstructorEarning.find({ user: learner.user._id });
   assert.deepEqual(all.map((e) => e.eligibleMinor), [10000, 10000, 10000]);
 });
 
-test('the split is fixed at the end of the month: later enrolments never rewrite a past month', async () => {
-  const scenario = await setupScenario({ courseCount: 3 });
+test('the split is fixed at the end of the month: a later win never rewrites a past month', async () => {
+  const scenario = await setupScenario({ courseCount: 2 });
   const { learner, courses } = scenario;
   await pay(scenario, { amount: 1000, paidAt: new Date(lastMonth().getTime() - 5 * DAY) });
   await enroll(learner, courses[0], new Date(lastMonth().getTime() - 3 * DAY));
@@ -182,18 +184,46 @@ test('the split is fixed at the end of the month: later enrolments never rewrite
   await InstructorEarning.updateMany({}, { $set: { eligibilityAt: lastMonth() } });
   await syncMemberShares(learner.user._id);
   let earning = await earningFor(learner, courses[0]);
-  assert.equal(earning.eligibleMinor, 15000);
-  assert.equal(earning.enrolledChaptersSnapshot, 2);
+  assert.equal(earning.eligibleMinor, 30000);
+  assert.equal(earning.enrolledChaptersSnapshot, 1);
   assert.equal(earning.shareBasisLocked, true);
 
-  // This month the member enrols in a third chapter and one of the old ones is removed.
-  await enroll(learner, courses[2]);
-  courses[1].enrolledStudents = [];
-  await courses[1].save();
-  await syncMemberShares(learner.user._id);
+  // This month the member completes the other chapter on the same payment.
+  await complete(learner, courses[1], 8);
   earning = await earningFor(learner, courses[0]);
-  assert.equal(earning.eligibleMinor, 15000);
-  assert.equal(earning.enrolledChaptersSnapshot, 2);
+  assert.equal(earning.eligibleMinor, 30000);
+  assert.equal(earning.enrolledChaptersSnapshot, 1);
+  // The pool is already used, so the later win gets nothing; its share stays visible to the admin.
+  const later = await earningFor(learner, courses[1]);
+  assert.equal(later.eligibleMinor, 0);
+  assert.equal(later.maxPotentialMinor, 15000);
+});
+
+test('wins stored under the old enrolled-chapters split are recalculated once, unless already approved', async () => {
+  const scenario = await setupScenario({ courseCount: 4 });
+  const { learner, courses } = scenario;
+  await pay(scenario, { amount: 1000, paidAt: new Date(lastMonth().getTime() - 5 * DAY) });
+  await enroll(learner, courses[0], new Date(lastMonth().getTime() - 3 * DAY));
+  await complete(learner, courses[0], 8);
+  // Stored the old way: locked at a quarter of the pool because 4 chapters were enrolled.
+  await InstructorEarning.updateMany({}, {
+    $set: { eligibilityAt: lastMonth(), eligibleMinor: 7500, maxPotentialMinor: 7500, enrolledChaptersSnapshot: 4, shareBasisLocked: true },
+    $unset: { shareRule: 1 },
+  });
+
+  const { syncOpenShares } = await import('../src/modules/finance/shares.service.js');
+  await syncOpenShares();
+  const earning = await earningFor(learner, courses[0]);
+  assert.equal(earning.eligibleMinor, 30000);
+  assert.equal(earning.enrolledChaptersSnapshot, 1);
+  assert.equal(earning.shareRule, 'completed_chapters');
+
+  // An approved amount is frozen and never recalculated.
+  await InstructorEarning.updateMany({}, {
+    $set: { status: 'approved_for_payout', approvedMinor: 7500, eligibleMinor: 7500 }, $unset: { shareRule: 1 },
+  });
+  await syncOpenShares();
+  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 7500);
 });
 
 test('wins on one payment never add up to more than 30% of it', async () => {
@@ -289,7 +319,7 @@ test('partial refund shrinks the shares; a full refund cancels the win so a late
   await evaluateEligibilityForUserCourse(learner.user._id, courses[0]._id);
   const live = await InstructorEarning.find({ user: learner.user._id, status: 'eligible' });
   assert.equal(live.length, 1);
-  assert.equal(live[0].eligibleMinor, 7500); // 30% of 500 over 2 enrolled chapters
+  assert.equal(live[0].eligibleMinor, 15000); // 30% of 500, only this chapter completed on the new payment
 });
 
 test('an earning cannot be approved for payout before its month has ended', async () => {
@@ -339,7 +369,7 @@ test('legacy pending earnings created at payment time are removed and never bloc
   assert.equal(earnings[0].eligibleMinor, 14970);
 });
 
-test('enrolling in another chapter through the app re-splits the month immediately, on every screen', async () => {
+test('enrolling in another chapter changes nothing; completing it re-splits the month on every screen', async () => {
   const { default: request } = await import('supertest');
   const { authHeader } = await import('./helpers/integration.js');
   const { default: app } = await import('../src/app.js');
@@ -353,13 +383,16 @@ test('enrolling in another chapter through the app re-splits the month immediate
 
   const enrolled = await request(app).post(`/api/courses/${courses[1]._id}/enroll`).set(authHeader(learner.token));
   assert.equal(enrolled.status, 200, JSON.stringify(enrolled.body));
+  assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 30000);
+
+  await complete(learner, courses[1], 8);
   assert.equal((await earningFor(learner, courses[0])).eligibleMinor, 15000);
 
   // A stored amount that drifted is corrected before any report reads it.
   await InstructorEarning.updateMany({}, { $set: { eligibleMinor: 99999 } });
-  assert.equal((await queryEarnings({}))[0].eligible, 150);
+  assert.equal((await queryEarnings({})).reduce((sum, row) => sum + row.eligible, 0), 300);
   await InstructorEarning.updateMany({}, { $set: { eligibleMinor: 99999 } });
-  assert.equal((await getOverview()).eligibleInstructorLiability, 150);
+  assert.equal((await getOverview()).eligibleInstructorLiability, 300);
 });
 
 test('watching the required share completes content without any quiz and credits the creator', async () => {

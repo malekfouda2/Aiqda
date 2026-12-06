@@ -537,7 +537,8 @@ export const listChapterWins = async (instructorId, period, courseId) => {
     paymentAmount: fromMinor(earning.financeTransaction?.grossPaidMinor || 0),
     paymentRefunded: fromMinor((earning.financeTransaction?.refundedMinor || 0) + (earning.financeTransaction?.chargebackMinor || 0)),
     paymentDate: earning.financeTransaction?.paidAt || null,
-    enrolledChapters: earning.enrolledChaptersSnapshot || 1,
+    enrolledChapters: earning.enrolledChaptersSnapshot || 1, // kept for older clients
+    sharedChapters: earning.enrolledChaptersSnapshot || 1,
     share: fromMinor(earning.maxPotentialMinor),
     amount: fromMinor(['voided', 'reversed'].includes(earning.status) ? 0 : earning.eligibleMinor),
     paid: fromMinor(earning.paidMinor),

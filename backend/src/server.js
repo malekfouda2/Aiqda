@@ -8,6 +8,7 @@ import { backfillCourseOrder } from './startup/courseOrderBackfill.js';
 import { removeLegacyCourseLevels } from './startup/removeLegacyCourseLevels.js';
 import { removeLegacyPendingEarnings } from './startup/removeLegacyPendingEarnings.js';
 import { backfillWatchCompletion } from './startup/watchCompletionBackfill.js';
+import { syncOpenShares } from './modules/finance/shares.service.js';
 import { syncSubscriptionPackageRoadmap } from './startup/subscriptionPackageRoadmapMigration.js';
 import { startSubscriptionRenewalWorker } from './startup/subscriptionRenewalWorker.js';
 import { validateRuntimeConfig } from './startup/validateRuntimeConfig.js';
@@ -61,6 +62,11 @@ mongoose.connect(MONGODB_URI)
     const watchCompletionResult = await backfillWatchCompletion();
     if (watchCompletionResult.completedContent > 0 || watchCompletionResult.creditedWins > 0) {
       console.log(`Watch completion backfill: ${watchCompletionResult.completedContent} content completed, ${watchCompletionResult.creditedWins} creator wins credited.`);
+    }
+    // Recalculates creator shares that are not final yet, including wins stored under an older split rule.
+    const sharesResult = await syncOpenShares();
+    if (sharesResult.members > 0) {
+      console.log(`Creator shares recalculated for ${sharesResult.members} members.`);
     }
     const renewalWorker = startSubscriptionRenewalWorker();
     if (renewalWorker.started) {

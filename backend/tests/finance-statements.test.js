@@ -429,13 +429,14 @@ test('end to end through the real endpoints: watching a second earns nothing, fi
   }
   assert.equal(await InstructorEarning.countDocuments({}), 0);
 
-  // The fourth takes the member to 80%: one earning, half the pool (two enrolled chapters).
+  // The fourth takes the member to 80%: one earning, the whole pool (the only completed chapter,
+  // although the member is enrolled in two).
   await watch(mine.lessons[3], 100);
   await passQuiz(mine.lessons[3]);
   let earnings = await InstructorEarning.find({}).lean();
   assert.equal(earnings.length, 1);
   assert.equal(earnings[0].instructor.toString(), creator.user._id.toString());
-  assert.equal(earnings[0].eligibleMinor, 15000);
+  assert.equal(earnings[0].eligibleMinor, 30000);
 
   // Member-facing chapter progress counts the content that was just completed.
   const { CourseProgress } = await import('../src/modules/analytics/progress.model.js');
@@ -447,11 +448,11 @@ test('end to end through the real endpoints: watching a second earns nothing, fi
   await watch(mine.lessons[0], 100);
   earnings = await InstructorEarning.find({}).lean();
   assert.equal(earnings.length, 1);
-  assert.equal(earnings[0].eligibleMinor, 15000);
+  assert.equal(earnings[0].eligibleMinor, 30000);
 
   // Admin sees it as a draft for the current month; the creator still sees no money anywhere.
   const draft = await request(suite.app).get(statementUrl(creator, CURRENT_PERIOD)).set(authHeader(admin.token));
-  assert.equal(draft.body.calculatedTotal, 150);
+  assert.equal(draft.body.calculatedTotal, 300);
   assert.equal(draft.body.chapters[0].wins, 1);
   assert.equal(draft.body.chapters[0].enrolled, 1);
   assert.equal(draft.body.chapters[0].reached, 1);

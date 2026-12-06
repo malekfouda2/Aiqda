@@ -40,10 +40,13 @@ const instructorEarningSchema = new mongoose.Schema({
   completedRequired: { type: Number, default: 0 },
   totalRequired: { type: Number, default: 0 },
   eligibilityAt: { type: Date, default: null },
-  // Number of chapters the member was enrolled in when the pool was split, and whether that
-  // number is final (it locks once the month of the win has ended). See shares.service.js.
+  // Number of chapters sharing the payment's pool for this win, and whether that number is final
+  // (it locks once the month of the win has ended). See shares.service.js. The field name is kept
+  // from the earlier rule; it now holds chapters completed on the payment, not chapters enrolled.
   enrolledChaptersSnapshot: { type: Number, default: 1 },
   shareBasisLocked: { type: Boolean, default: false },
+  // Which split rule produced the amount (see SHARE_RULE in shares.service.js).
+  shareRule: { type: String, default: null },
   status: {
     type: String,
     enum: ['pending_completion', 'eligible', 'on_hold', 'approved_for_payout', 'partially_paid', 'paid', 'voided', 'reversed'],

@@ -165,7 +165,7 @@ function AdminFinanceEarnings() {
 
       {view.key === 'current' && (
         <Notice tone="blue">
-          These amounts are not final. A member&apos;s payment is split over the chapters they are enrolled in by the end of the month,
+          These amounts are not final. A member&apos;s payment is split over the chapters they complete by the end of the month,
           so they can still change. They can be approved once the month ends.
         </Notice>
       )}

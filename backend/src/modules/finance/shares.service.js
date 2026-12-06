@@ -1,5 +1,3 @@
-import Course from '../courses/course.model.js';
-import { CourseProgress } from '../analytics/progress.model.js';
 import FinanceTransaction from './financeTransaction.model.js';
 import InstructorEarning from './instructorEarning.model.js';
 import { applyBps, INSTRUCTOR_POOL_BPS, FULL_BPS } from './finance.money.js';
@@ -10,9 +8,14 @@ import { periodOf, periodBounds, hasPeriodEnded } from './finance.period.js';
 // A creator wins once per member per chapter, when the member completes 80% of it. The money
 // comes from the member's latest subscription payment at that moment: 30% of what the member
 // actually paid (net of refunds and chargebacks) is the creator pool for that payment.
-// The pool is split equally over the chapters the member was enrolled in by the end of the
-// month of the win, so the amount is only final once that month has ended. The wins charged
-// to one payment can never add up to more than its pool.
+// The pool is split equally over the chapters the member completed on that payment by the end
+// of the month of the win, so the amount is only final once that month has ended. Chapters the
+// member is enrolled in but never completed take nothing. The wins charged to one payment can
+// never add up to more than its pool.
+
+// Rule version stamped on wins. Wins stored under an older rule are recalculated once, as long
+// as they are not yet approved or paid.
+export const SHARE_RULE = 'completed_chapters';
 
 // A win that still counts. Cancelled wins (refund / chargeback) are `voided` or `reversed`.
 export const WIN_STATUSES = ['eligible', 'on_hold', 'approved_for_payout', 'partially_paid', 'paid'];
@@ -37,22 +40,8 @@ export const findFundingTransaction = async (userId, at = new Date()) => {
   return candidates.find((transaction) => netPoolMinor(transaction) > 0) || null;
 };
 
-// When the member enrolled in each chapter they are currently enrolled in.
-const loadEnrollments = async (userId) => {
-  const courses = await Course.find({ enrolledStudents: userId }).select('_id').lean();
-  const progress = await CourseProgress.find({ user: userId, course: { $in: courses.map((c) => c._id) } })
-    .select('course startedAt')
-    .lean();
-  const startedByCourse = new Map(progress.map((entry) => [toId(entry.course), entry.startedAt]));
-  // No enrolment record means the date is unknown: treat the chapter as always enrolled.
-  return courses.map((course) => ({
-    course: toId(course._id),
-    at: startedByCourse.get(toId(course._id)) || new Date(0),
-  }));
-};
-
 // Recalculate every still-adjustable win of one member. Safe to call any time and any number of
-// times: it is a pure function of the member's payments, wins and enrolments.
+// times: it is a pure function of the member's payments and wins.
 export const syncMemberShares = async (userId) => {
   const wins = await InstructorEarning.find({
     user: userId,
@@ -61,7 +50,6 @@ export const syncMemberShares = async (userId) => {
   }).sort({ eligibilityAt: 1, _id: 1 });
   if (wins.length === 0) return { updated: 0 };
 
-  const enrollments = await loadEnrollments(userId);
   const transactions = await FinanceTransaction.find({
     _id: { $in: [...new Set(wins.map((win) => toId(win.financeTransaction)))] },
   }).lean();
@@ -80,21 +68,23 @@ export const syncMemberShares = async (userId) => {
       continue;
     }
 
-    // Chapters the member was enrolled in by the end of the month of the win. Once that month
-    // has ended the count is locked, so later deletions or enrolments never rewrite history.
+    // Chapters completed on this payment by the end of the month of the win. Once that month has
+    // ended the count is locked, so later wins or refunds of other wins never rewrite history.
+    // Wins stored under an older rule are recalculated once.
     const period = periodOf(win.eligibilityAt);
-    let enrolledCount = win.enrolledChaptersSnapshot;
-    if (!win.shareBasisLocked) {
+    const ruleIsCurrent = win.shareRule === SHARE_RULE;
+    let sharedCount = win.enrolledChaptersSnapshot;
+    if (!win.shareBasisLocked || !ruleIsCurrent) {
       const { end } = periodBounds(period);
-      const enrolledCourses = new Set(
-        enrollments.filter((enrollment) => enrollment.at < end).map((enrollment) => enrollment.course),
-      );
-      enrolledCourses.add(toId(win.course));
-      enrolledCount = enrolledCourses.size;
+      sharedCount = new Set(
+        wins
+          .filter((other) => toId(other.financeTransaction) === transactionId && other.eligibilityAt < end)
+          .map((other) => toId(other.course)),
+      ).size || 1;
     }
-    const shareBasisLocked = win.shareBasisLocked || hasPeriodEnded(period);
+    const shareBasisLocked = hasPeriodEnded(period);
 
-    const shareMinor = Math.floor(poolMinor / enrolledCount);
+    const shareMinor = Math.floor(poolMinor / sharedCount);
     const amountMinor = Math.min(shareMinor, remainingMinor);
     remainingByTransaction.set(transactionId, remainingMinor - amountMinor);
 
@@ -102,9 +92,10 @@ export const syncMemberShares = async (userId) => {
       eligibleMinor: amountMinor,
       maxPotentialMinor: shareMinor,
       poolCapBpsSnapshot: INSTRUCTOR_POOL_BPS,
-      allocationBpsSnapshot: Math.floor(FULL_BPS / enrolledCount),
-      enrolledChaptersSnapshot: enrolledCount,
+      allocationBpsSnapshot: Math.floor(FULL_BPS / sharedCount),
+      enrolledChaptersSnapshot: sharedCount,
       shareBasisLocked,
+      shareRule: SHARE_RULE,
     };
     if (Object.keys(next).some((key) => win[key] !== next[key])) {
       Object.assign(win, next);
@@ -120,7 +111,7 @@ export const syncMemberShares = async (userId) => {
 export const syncOpenShares = async () => {
   const members = await InstructorEarning.distinct('user', {
     status: { $in: ADJUSTABLE_STATUSES },
-    shareBasisLocked: { $ne: true },
+    $or: [{ shareBasisLocked: { $ne: true } }, { shareRule: { $ne: SHARE_RULE } }],
   });
   for (const memberId of members) await syncMemberShares(memberId);
   return { members: members.length };

@@ -50,7 +50,7 @@ export const bulkUpdateEarnings = async (earningIds, action, actor = null, reaso
     const oldStatus = earning.status;
     if (action === 'approve' && earning.status === 'eligible') {
       // An earning's amount is only final once its month has ended (the pool is split over the
-      // chapters the member was enrolled in by then), so it cannot be approved before that.
+      // chapters the member completed on that payment by then), so it cannot be approved before that.
       if (!hasPeriodEnded(periodOf(earning.eligibilityAt))) continue;
       earning.status = 'approved_for_payout';
       earning.approvedMinor = earning.eligibleMinor;

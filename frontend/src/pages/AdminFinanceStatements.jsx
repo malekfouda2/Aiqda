@@ -475,7 +475,7 @@ function AdminFinanceStatements() {
         <Dialog title={members.title} onClose={() => setMembers(null)} wide footer={<button type="button" onClick={() => setMembers(null)} className="btn-secondary text-sm">Close</button>}>
           <p className="mb-3 text-xs text-gray-500">
             Members who completed 80% of this chapter in {data.periodLabel}. Each one pays the creator once: 30% of their
-            latest payment, divided by the chapters they were enrolled in. Only admins can see this list.
+            latest payment, divided by the chapters they completed on that payment that month. Only admins can see this list.
           </p>
           {!members.rows ? <LoadingSpinner /> : (
             <div className="overflow-x-auto">
@@ -485,7 +485,7 @@ function AdminFinanceStatements() {
                     <th className="py-1.5 text-left">Member</th>
                     <th className="py-1.5 text-left">Reached 80%</th>
                     <th className="py-1.5 text-right">Payment</th>
-                    <th className="py-1.5 text-right">Enrolled in</th>
+                    <th className="py-1.5 text-right">Split over</th>
                     <th className="py-1.5 text-right">Creator gets</th>
                     <th className="py-1.5 pl-3 text-left">Status</th>
                   </tr>
@@ -502,7 +502,7 @@ function AdminFinanceStatements() {
                         {sar(row.paymentAmount)}
                         {row.paymentRefunded > 0 && <span className="block text-xs text-rose-600">{sar(row.paymentRefunded)} refunded</span>}
                       </td>
-                      <td className="py-1.5 text-right">{row.enrolledChapters} chapter{row.enrolledChapters === 1 ? '' : 's'}</td>
+                      <td className="py-1.5 text-right">{row.sharedChapters ?? row.enrolledChapters} completed chapter{(row.sharedChapters ?? row.enrolledChapters) === 1 ? '' : 's'}</td>
                       <td className="py-1.5 text-right font-medium">
                         {sar(row.amount)}
                         {row.counted && row.amount < row.share && <span className="block text-xs font-normal text-amber-700">of {sar(row.share)}, payment share used up</span>}
