@@ -546,3 +546,54 @@ test('guided flow: to-do list, finalize all, member drill-down and payment statu
   const batches = (await get('/api/finance/payout-batches')).body;
   assert.deepEqual([batches[0].earningsCount, batches[0].periods], [2, [LAST_PERIOD]]);
 });
+
+test('an edited amount with no earnings behind it can be made payable through a manual adjustment', async () => {
+  const { admin, creator, course } = await setupCreator();
+  const asAdmin = (req) => req.set(authHeader(admin.token));
+
+  // Nobody earned anything last month, but the admin pays the creator 89.70 anyway.
+  let res = await asAdmin(request(suite.app).put(statementUrl(creator, LAST_PERIOD)))
+    .send({ chapters: [{ courseId: course._id.toString(), final: 89.7 }], note: '' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  res = await asAdmin(request(suite.app).post(statementUrl(creator, LAST_PERIOD, 'finalize'))).send({ expectedTotal: 89.7 });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.payment.state, 'nothing_due');
+  assert.equal(res.body.unbackedTotal, 89.7);
+
+  // A reason is required.
+  res = await asAdmin(request(suite.app).post(statementUrl(creator, LAST_PERIOD, 'adjustments'))).send({ reason: '' });
+  assert.equal(res.status, 400);
+
+  res = await asAdmin(request(suite.app).post(statementUrl(creator, LAST_PERIOD, 'adjustments')))
+    .send({ reason: 'Agreed payment for October' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.unbackedTotal, 0);
+  assert.equal(res.body.payment.due, 89.7);
+  assert.equal(res.body.payment.state, 'pending');
+  assert.equal(res.body.calculationChanged, false);
+  assert.equal(res.body.finalTotal, 89.7);
+
+  const adjustment = await InstructorEarning.findOne({ kind: 'adjustment' }).lean();
+  assert.equal(adjustment.eligibleMinor, 8970);
+  assert.equal(adjustment.adjustmentReason, 'Agreed payment for October');
+  assert.equal(adjustment.user, undefined);
+  assert.ok(await FinanceAudit.exists({ action: 'earning.adjustment_created', targetId: adjustment._id }));
+
+  // Nothing left to cover the second time.
+  res = await asAdmin(request(suite.app).post(statementUrl(creator, LAST_PERIOD, 'adjustments')))
+    .send({ reason: 'Agreed payment for October' });
+  assert.equal(res.status, 400);
+  assert.equal(await InstructorEarning.countDocuments({ kind: 'adjustment' }), 1);
+
+  // It shows up in Earnings and can be approved like any other earning; share syncing never touches it.
+  res = await asAdmin(request(suite.app).get('/api/finance/earnings').query({ ready: 'true' }));
+  assert.equal(res.status, 200);
+  const row = (res.body.earnings || res.body).find((entry) => entry.kind === 'adjustment');
+  assert.equal(row.learner, 'Manual adjustment');
+  assert.equal(row.eligible, 89.7);
+  res = await asAdmin(request(suite.app).patch('/api/finance/earnings/bulk')).send({ earningIds: [adjustment._id.toString()], action: 'approve' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const approved = await InstructorEarning.findById(adjustment._id).lean();
+  assert.equal(approved.status, 'approved_for_payout');
+  assert.equal(approved.approvedMinor, 8970);
+});

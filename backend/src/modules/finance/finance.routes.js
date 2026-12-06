@@ -41,6 +41,7 @@ router.get('/statements/:instructorId/:period', requireFinance(FINANCE_ACTIONS.M
 router.put('/statements/:instructorId/:period', requireFinance(FINANCE_ACTIONS.MANAGE_STATEMENTS), controller.saveStatement);
 router.post('/statements/:instructorId/:period/finalize', requireFinance(FINANCE_ACTIONS.MANAGE_STATEMENTS), controller.finalizeStatement);
 router.post('/statements/:instructorId/:period/reopen', requireFinance(FINANCE_ACTIONS.MANAGE_STATEMENTS), controller.reopenStatement);
+router.post('/statements/:instructorId/:period/adjustments', requireFinance(FINANCE_ACTIONS.MANAGE_ADJUSTMENTS), controller.createStatementAdjustments);
 
 router.post('/chargebacks', requireFinance(FINANCE_ACTIONS.MANAGE_ADJUSTMENTS), controller.recordChargeback);
 router.get('/recoveries', requireFinance(FINANCE_ACTIONS.VIEW_DASHBOARD), controller.getRecoveries);

@@ -45,6 +45,7 @@ export const findFundingTransaction = async (userId, at = new Date()) => {
 export const syncMemberShares = async (userId) => {
   const wins = await InstructorEarning.find({
     user: userId,
+    kind: { $ne: 'adjustment' },
     status: { $in: WIN_STATUSES },
     eligibilityAt: { $ne: null },
   }).sort({ eligibilityAt: 1, _id: 1 });
@@ -110,6 +111,7 @@ export const syncMemberShares = async (userId) => {
 // stored amounts, so the overview, the earnings queue and the statements always agree.
 export const syncOpenShares = async () => {
   const members = await InstructorEarning.distinct('user', {
+    kind: { $ne: 'adjustment' },
     status: { $in: ADJUSTABLE_STATUSES },
     $or: [{ shareBasisLocked: { $ne: true } }, { shareRule: { $ne: SHARE_RULE } }],
   });

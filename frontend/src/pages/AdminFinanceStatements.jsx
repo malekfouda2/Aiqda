@@ -44,6 +44,7 @@ function AdminFinanceStatements() {
   const [busy, setBusy] = useState(false);
   const [showEmpty, setShowEmpty] = useState(false);
   const [dialog, setDialog] = useState(null);
+  const [adjustmentReason, setAdjustmentReason] = useState('');
   const [members, setMembers] = useState(null);
 
   const setPeriod = (next) => {
@@ -235,7 +236,7 @@ function AdminFinanceStatements() {
                   const finalized = statement.status === 'finalized';
                   const draft = drafts[statement.instructorId];
                   const capped = statement.chapters.reduce((sum, chapter) => sum + chapter.capped, 0);
-                  const payoutMismatch = finalized && statement.payment.state !== 'nothing_due' && statement.payment.due !== statement.finalTotal;
+                  const payoutMismatch = finalized && statement.payment.due !== statement.finalTotal;
                   return (
                     <Fragment key={statement.instructorId}>
                       <tr className={`border-t ${isOpen ? 'bg-gray-50/60' : ''}`}>
@@ -282,6 +283,16 @@ function AdminFinanceStatements() {
                               <Notice tone="red">
                                 This statement says {sar(statement.finalTotal)} but the earnings behind it add up to {sar(statement.payment.due)}.
                                 Payouts are created from earnings, so check the amount before paying.
+                                {statement.unbackedTotal > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => { setAdjustmentReason(''); setDialog({ type: 'adjust', statement }); }}
+                                    disabled={busy}
+                                    className="btn-primary mt-2 block text-xs"
+                                  >
+                                    Make the {sar(statement.unbackedTotal)} difference payable
+                                  </button>
+                                )}
                               </Notice>
                             )}
 
@@ -416,6 +427,45 @@ function AdminFinanceStatements() {
         </Dialog>
       )}
 
+      {dialog?.type === 'adjust' && (
+        <Dialog
+          title={`Make ${sar(dialog.statement.unbackedTotal)} payable to ${dialog.statement.name}?`}
+          onClose={() => setDialog(null)}
+          footer={(
+            <>
+              <button type="button" onClick={() => setDialog(null)} className="btn-secondary text-sm">Cancel</button>
+              <button
+                type="button"
+                onClick={() => run(
+                  () => financeAPI.createStatementAdjustments(dialog.statement.instructorId, period, adjustmentReason),
+                  'Adjustment added. Approve it in Earnings to pay it.',
+                )}
+                disabled={busy || adjustmentReason.trim().length < 5}
+                className="btn-primary text-sm disabled:opacity-60"
+              >
+                {busy ? 'Adding…' : `Add ${sar(dialog.statement.unbackedTotal)} adjustment`}
+              </button>
+            </>
+          )}
+        >
+          <ul className="list-disc space-y-1 pl-5">
+            <li>Adds a manual adjustment in Earnings for each chapter whose final amount is higher than what members earned.</li>
+            <li>It then goes through the normal steps: approve it in Earnings, then pay it in Payouts.</li>
+            <li>The creator&apos;s statement does not change and nobody is notified.</li>
+          </ul>
+          <label className="mt-4 block text-xs text-gray-500">Reason (kept in the audit log)
+            <textarea
+              value={adjustmentReason}
+              onChange={(e) => setAdjustmentReason(e.target.value)}
+              rows={2}
+              maxLength={500}
+              placeholder="For example: agreed payment for October watch time."
+              className="mt-1 block w-full rounded-lg border px-2 py-1 text-sm"
+            />
+          </label>
+        </Dialog>
+      )}
+
       {dialog?.type === 'reopen' && (
         <Dialog
           title={`Reopen ${data.periodLabel} for ${dialog.statement.name}?`}
@@ -499,10 +549,14 @@ function AdminFinanceStatements() {
                       </td>
                       <td className="py-1.5">{shortDate(row.reachedAt)}</td>
                       <td className="py-1.5 text-right">
-                        {sar(row.paymentAmount)}
+                        {row.kind === 'adjustment' ? '—' : sar(row.paymentAmount)}
                         {row.paymentRefunded > 0 && <span className="block text-xs text-rose-600">{sar(row.paymentRefunded)} refunded</span>}
                       </td>
-                      <td className="py-1.5 text-right">{row.sharedChapters ?? row.enrolledChapters} completed chapter{(row.sharedChapters ?? row.enrolledChapters) === 1 ? '' : 's'}</td>
+                      <td className="py-1.5 text-right">
+                        {row.kind === 'adjustment'
+                          ? '—'
+                          : `${row.sharedChapters ?? row.enrolledChapters} completed chapter${(row.sharedChapters ?? row.enrolledChapters) === 1 ? '' : 's'}`}
+                      </td>
                       <td className="py-1.5 text-right font-medium">
                         {sar(row.amount)}
                         {row.counted && row.amount < row.share && <span className="block text-xs font-normal text-amber-700">of {sar(row.share)}, payment share used up</span>}

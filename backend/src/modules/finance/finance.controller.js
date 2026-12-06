@@ -125,6 +125,15 @@ export const saveStatement = handle(async (req, res) => {
   ));
 });
 
+export const createStatementAdjustments = handle(async (req, res) => {
+  res.json(await statement.createStatementAdjustments(
+    req.params.instructorId,
+    req.params.period,
+    { reason: req.body.reason },
+    req.user,
+  ));
+});
+
 export const finalizeStatement = handle(async (req, res) => {
   res.json(await statement.finalizeStatement(
     req.params.instructorId,

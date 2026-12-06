@@ -187,6 +187,7 @@ export const financeAPI = {
   saveStatement: (instructorId, period, payload) => api.put(`/finance/statements/${instructorId}/${period}`, payload),
   finalizeStatement: (instructorId, period, expectedTotal) => api.post(`/finance/statements/${instructorId}/${period}/finalize`, { expectedTotal }),
   reopenStatement: (instructorId, period) => api.post(`/finance/statements/${instructorId}/${period}/reopen`),
+  createStatementAdjustments: (instructorId, period, reason) => api.post(`/finance/statements/${instructorId}/${period}/adjustments`, { reason }),
   getMyStatements: () => api.get('/finance/my-statements'),
   getTodo: () => api.get('/finance/todo'),
   finalizeAllStatements: (period, expectedTotal) => api.post('/finance/statements/finalize-all', { period, expectedTotal }),

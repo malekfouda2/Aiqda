@@ -218,7 +218,10 @@ function AdminFinanceEarnings() {
                   <tbody>
                     {group.rows.map((row) => (
                       <tr key={row.id} className="border-t">
-                        <td className="px-4 py-2 text-gray-900">{row.learner || 'Deleted member'}</td>
+                        <td className="px-4 py-2 text-gray-900">
+                          {row.learner || 'Deleted member'}
+                          {row.kind === 'adjustment' && row.reason && <span className="block text-xs text-gray-500">{row.reason}</span>}
+                        </td>
                         <td className="px-4 py-2">{row.course || 'Deleted chapter'}</td>
                         <td className="px-4 py-2 text-gray-500">{monthLabel(row.period)}</td>
                         <td className="px-4 py-2 text-right font-medium">

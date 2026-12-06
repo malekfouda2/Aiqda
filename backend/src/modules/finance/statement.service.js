@@ -11,7 +11,9 @@ import {
   toMinor, fromMinor, FULL_BPS, COMPLETION_THRESHOLD_BPS,
 } from './finance.money.js';
 import { recordFinanceAudit } from './audit.service.js';
-import { syncMemberShares, syncOpenShares, WIN_STATUSES } from './shares.service.js';
+import {
+  syncMemberShares, syncOpenShares, WIN_STATUSES, SHARE_RULE,
+} from './shares.service.js';
 import {
   parsePeriod, periodBounds, periodOf, hasPeriodEnded,
 } from './finance.period.js';
@@ -92,7 +94,7 @@ const computeChapters = async (instructorId, period) => {
       $group: {
         _id: '$course',
         calculatedMinor: { $sum: '$eligibleMinor' },
-        wins: { $sum: 1 },
+        wins: { $sum: { $cond: [{ $eq: ['$kind', 'adjustment'] }, 0, 1] } },
         // Money a win lost because the member's payment had no pool left.
         cappedMinor: { $sum: { $subtract: ['$maxPotentialMinor', '$eligibleMinor'] } },
       },
@@ -224,7 +226,17 @@ const buildAdminView = async (instructor, period, doc) => {
   // A refund, chargeback or hold after finalization changes the calculation behind a frozen
   // statement. Surface it so the admin can reopen and correct instead of it going unnoticed.
   const liveCalculatedMinor = sumMinor(liveChapters, 'calculatedMinor');
-  const calculationChanged = finalized && liveCalculatedMinor !== sumMinor(chapters, 'calculatedMinor');
+  // An adjustment that makes an edited amount payable brings the calculation up to the final
+  // amount; that is not a change the admin needs to review.
+  const calculationChanged = finalized
+    && liveCalculatedMinor !== sumMinor(chapters, 'calculatedMinor')
+    && liveCalculatedMinor !== sumMinor(chapters, 'finalMinor');
+  // Money on this statement that no earning backs yet, so payouts would not pay it.
+  const liveByCourse = new Map(liveChapters.map((chapter) => [toId(chapter.course), chapter.calculatedMinor]));
+  const unbackedMinor = chapters.reduce(
+    (acc, chapter) => acc + Math.max(0, chapter.finalMinor - (liveByCourse.get(toId(chapter.course)) || 0)),
+    0,
+  );
 
   return {
     instructorId: toId(instructor._id),
@@ -240,6 +252,7 @@ const buildAdminView = async (instructor, period, doc) => {
     hasPublishedVersion: Boolean(doc?.published),
     canFinalize: !finalized && hasPeriodEnded(period),
     calculationChanged,
+    unbackedTotal: fromMinor(unbackedMinor),
     currentCalculatedTotal: fromMinor(liveCalculatedMinor),
     heldTotal: fromMinor(await computeHeldMinor(instructor._id, period)),
     hasEdits: Boolean(doc?.overrides?.length || doc?.note),
@@ -531,8 +544,9 @@ export const listChapterWins = async (instructorId, period, courseId) => {
 
   return earnings.map((earning) => ({
     id: earning._id,
-    member: earning.user?.name || 'Deleted member',
-    email: earning.user?.email || '',
+    kind: earning.kind || 'win',
+    member: earning.kind === 'adjustment' ? 'Manual adjustment' : (earning.user?.name || 'Deleted member'),
+    email: earning.kind === 'adjustment' ? earning.adjustmentReason : (earning.user?.email || ''),
     reachedAt: earning.eligibilityAt,
     paymentAmount: fromMinor(earning.financeTransaction?.grossPaidMinor || 0),
     paymentRefunded: fromMinor((earning.financeTransaction?.refundedMinor || 0) + (earning.financeTransaction?.chargebackMinor || 0)),
@@ -545,6 +559,61 @@ export const listChapterWins = async (instructorId, period, courseId) => {
     status: earning.status,
     counted: !EXCLUDED_EARNING_STATUSES.includes(earning.status),
   }));
+};
+
+// Make a statement's edited amounts payable. Payouts are created from earnings, so an amount an
+// admin raised on a statement is not paid until an earning backs it. This adds one adjustment
+// earning per chapter for the part of the final amount that no earning covers yet. Amounts are
+// worked out here, never taken from the browser. Running it again finds nothing left to cover.
+export const createStatementAdjustments = async (instructorId, period, { reason = '' } = {}, actor = null) => {
+  const instructor = await findInstructor(instructorId);
+  const trimmedReason = String(reason || '').trim();
+  if (trimmedReason.length < 5) throw new Error('Explain why this amount is being paid (at least 5 characters).');
+  if (trimmedReason.length > 500) throw new Error('Keep the reason under 500 characters.');
+
+  const doc = await CreatorStatement.findOne({ instructor: instructorId, period });
+  const live = await computeChapters(instructorId, period);
+  const chapters = doc?.status === 'finalized' ? doc.published.chapters : applyOverrides(live, doc?.overrides);
+  const liveByCourse = new Map(live.map((chapter) => [toId(chapter.course), chapter.calculatedMinor]));
+  const gaps = chapters
+    .map((chapter) => ({ chapter, gapMinor: chapter.finalMinor - (liveByCourse.get(toId(chapter.course)) || 0) }))
+    .filter(({ gapMinor }) => gapMinor > 0);
+  if (gaps.length === 0) throw new Error('Every amount on this statement is already backed by earnings.');
+
+  const { start } = periodBounds(period);
+  for (const { chapter, gapMinor } of gaps) {
+    const id = new mongoose.Types.ObjectId();
+    await InstructorEarning.create({
+      _id: id,
+      kind: 'adjustment',
+      adjustmentReason: trimmedReason,
+      createdBy: actorIdOf(actor),
+      instructor: instructorId,
+      course: chapter.course,
+      financeTransaction: id,
+      grossBasisMinor: 0,
+      maxPotentialMinor: gapMinor,
+      eligibleMinor: gapMinor,
+      allocationBpsSnapshot: FULL_BPS,
+      shareBasisLocked: true,
+      shareRule: SHARE_RULE,
+      status: 'eligible',
+      eligibilityAt: start,
+    });
+    await recordFinanceAudit({
+      actorType: actor ? 'admin' : 'system',
+      actorId: actorIdOf(actor),
+      action: 'earning.adjustment_created',
+      targetType: 'InstructorEarning',
+      targetId: id,
+      newState: { course: toId(chapter.course), amountMinor: gapMinor, period },
+      reason: trimmedReason,
+      relatedRef: period,
+    });
+  }
+
+  const fresh = await CreatorStatement.findOne({ instructor: instructorId, period }).lean();
+  return buildAdminView(instructor, period, fresh);
 };
 
 // Finalize every creator of a month that has something to report: revenue, or edits the admin

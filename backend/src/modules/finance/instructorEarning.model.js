@@ -2,11 +2,19 @@ import mongoose from 'mongoose';
 
 // The instructor earning ledger. One row per win: a member completing 80% of a chapter, funded by
 // the member's latest payment at that moment. Amounts integer minor units.
+// An `adjustment` row is money an admin decided to pay a creator on top of the calculation (see
+// statement.service.js). It has no member, payment or entitlement behind it; its
+// `financeTransaction` holds its own id only so the unique index below never collides.
+const isWin = function isWin() { return this.kind !== 'adjustment'; };
+
 const instructorEarningSchema = new mongoose.Schema({
+  kind: { type: String, enum: ['win', 'adjustment'], default: 'win' },
+  adjustmentReason: { type: String, default: '' },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
-    required: true,
+    required: isWin,
   },
   instructor: {
     type: mongoose.Schema.Types.ObjectId,
@@ -21,12 +29,12 @@ const instructorEarningSchema = new mongoose.Schema({
   financeTransaction: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'FinanceTransaction',
-    required: true,
+    required: isWin,
   },
   chapterEntitlement: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'ChapterEntitlement',
-    required: true,
+    required: isWin,
   },
   grossBasisMinor: { type: Number, required: true, default: 0 },
   poolCapBpsSnapshot: { type: Number, default: 3000 },
