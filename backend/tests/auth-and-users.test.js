@@ -198,7 +198,14 @@ test('accounts can stay signed in on two approved devices at the same time', asy
   });
 });
 
-test('a fifth device signs in and kicks out the oldest signed-in device', async () => {
+test('a third device signs in and kicks out the oldest signed-in device', async (t) => {
+  const previousLimit = process.env.MAX_AUTH_DEVICES;
+  process.env.MAX_AUTH_DEVICES = '2';
+  t.after(() => {
+    if (previousLimit === undefined) delete process.env.MAX_AUTH_DEVICES;
+    else process.env.MAX_AUTH_DEVICES = previousLimit;
+  });
+
   await createUser({
     email: 'device-eviction-user@example.com',
     password: 'Password123!',
@@ -207,48 +214,34 @@ test('a fifth device signs in and kicks out the oldest signed-in device', async 
   const firstDevice = request.agent(suite.app);
   const secondDevice = request.agent(suite.app);
   const thirdDevice = request.agent(suite.app);
-  const fourthDevice = request.agent(suite.app);
-  const fifthDevice = request.agent(suite.app);
-  const devices = [firstDevice, secondDevice, thirdDevice, fourthDevice];
+  const credentials = {
+    email: 'device-eviction-user@example.com',
+    password: 'Password123!',
+  };
 
-  const loginResponses = await Promise.all(devices.map((device) => device
-    .post('/api/auth/login')
-    .send({
-      email: 'device-eviction-user@example.com',
-      password: 'Password123!',
-    })));
-
-  loginResponses.forEach((response) => {
+  // Sign in sequentially so "oldest" is deterministic.
+  for (const device of [firstDevice, secondDevice]) {
+    const response = await device.post('/api/auth/login').send(credentials);
     assert.equal(response.status, 200);
-  });
+  }
 
-  const activeProfiles = await Promise.all(devices.map((device) => device.get('/api/auth/profile')));
+  const activeProfiles = await Promise.all([firstDevice, secondDevice].map((device) => device.get('/api/auth/profile')));
   activeProfiles.forEach((response) => {
     assert.equal(response.status, 200);
   });
 
-  const fifthLoginResponse = await fifthDevice
-    .post('/api/auth/login')
-    .send({
-      email: 'device-eviction-user@example.com',
-      password: 'Password123!',
-    });
+  const thirdLoginResponse = await thirdDevice.post('/api/auth/login').send(credentials);
+  assert.equal(thirdLoginResponse.status, 200);
 
-  assert.equal(fifthLoginResponse.status, 200);
-
-  const [firstProfile, secondProfile, thirdProfile, fourthProfile, fifthProfile] = await Promise.all([
+  const [firstProfile, secondProfile, thirdProfile] = await Promise.all([
     firstDevice.get('/api/auth/profile'),
     secondDevice.get('/api/auth/profile'),
     thirdDevice.get('/api/auth/profile'),
-    fourthDevice.get('/api/auth/profile'),
-    fifthDevice.get('/api/auth/profile'),
   ]);
 
   assert.equal(firstProfile.status, 401);
   assert.equal(secondProfile.status, 200);
   assert.equal(thirdProfile.status, 200);
-  assert.equal(fourthProfile.status, 200);
-  assert.equal(fifthProfile.status, 200);
 });
 
 test('admin-side accounts can sign in on multiple devices without device or concurrency limits', async () => {

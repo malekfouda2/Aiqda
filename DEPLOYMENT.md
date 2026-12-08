@@ -84,7 +84,7 @@ If you enable social login, configure the provider redirect URIs to point to you
 
 ## Device Access Policy
 
-- `MAX_AUTH_DEVICES=4` keeps each account restricted to four approved browser devices.
+- `MAX_AUTH_DEVICES=2` keeps each account restricted to two approved browser devices.
 - `AUTH_ACTIVE_SESSION_IDLE_TIMEOUT_MS=900000` means a session is treated as actively in use for 15 minutes after its last authenticated request while still allowing approved devices to remain signed in concurrently.
 - Users on a fifth browser/device receive a friendly login error instead of silently replacing an approved device.
 
